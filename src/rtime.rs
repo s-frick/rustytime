@@ -4,11 +4,10 @@ use crate::{
 };
 use chrono::{Local, NaiveDateTime};
 use core::panic;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
-    cmp::Ordering,
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Write},
 };
 extern crate sha2; // 0.9.1
 use sha2::{Digest, Sha256}; // 0.9.1
@@ -244,42 +243,35 @@ fn create_frame(state: &State, at: NaiveDateTime, settings: &Settings) -> io::Re
     let frame = Frame::new(state.start, at, state.tags.clone());
     write_frame(frame, settings)
 }
-fn read_file(path: String) -> Result<String, io::Error> {
-    let mut file = File::open(path)?;
-    let mut contents = String::new();
-    file.read_to_string(&mut contents)?;
-    Ok(contents)
+/// Missing file → None. Unreadable or corrupt file → error with path, exit 1.
+/// (Treating an unreadable frames file as empty would let the next write wipe it.)
+fn read_json<T: DeserializeOwned>(settings: &Settings, rel: &str) -> Option<T> {
+    let path = format!("{}{}", settings.rustytime.home, rel);
+    let contents = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("ERRO: Failed reading {}: {}", path, e);
+            std::process::exit(1);
+        }
+    };
+    match serde_json::from_str(&contents) {
+        Ok(v) => Some(v),
+        Err(e) => {
+            eprintln!("ERRO: Failed parsing {}: {}", path, e);
+            std::process::exit(1);
+        }
+    }
 }
 
 fn read_state(settings: &Settings) -> Option<State> {
-    let home = settings.rustytime.home.clone();
-    let contents = read_file(format!("{}{}", home, STATE_PATH));
-    if let Ok(c) = contents {
-        let state: State = serde_json::from_str(&c).expect("ERRO: Failed reading state.");
-        Some(state)
-    } else {
-        None
-    }
+    read_json(settings, STATE_PATH)
 }
 
 fn read_tags(settings: &Settings) -> Vec<Tag> {
-    let home = settings.rustytime.home.clone();
-    let contents = read_file(format!("{}{}", home, TAGS_PATH));
-    if let Ok(c) = contents {
-        let state: Vec<String> = serde_json::from_str(&c).expect("ERRO: Failed reading state.");
-        state
-    } else {
-        vec![]
-    }
+    read_json(settings, TAGS_PATH).unwrap_or_default()
 }
 
 fn read_frames(settings: &Settings) -> Vec<Frame> {
-    let home = settings.rustytime.home.clone();
-    let contents = read_file(format!("{}{}", home, FRAMES_PATH));
-    if let Ok(c) = contents {
-        let frames: Vec<Frame> = serde_json::from_str(&c).expect("ERRO: Failed reading state.");
-        frames
-    } else {
-        vec![]
-    }
+    read_json(settings, FRAMES_PATH).unwrap_or_default()
 }
