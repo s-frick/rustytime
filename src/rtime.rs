@@ -2,12 +2,12 @@ use crate::{
     cli::{Commands, Format},
     settings::Settings,
 };
-use chrono::{NaiveDateTime, Utc};
+use chrono::{Local, NaiveDateTime};
 use core::panic;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
 };
 extern crate sha2; // 0.9.1
@@ -86,7 +86,7 @@ impl RTime {
             let home = self.settings.rustytime.home.clone();
             self.stop(at);
 
-            let start_1 = at.unwrap_or_else(|| Utc::now().naive_local());
+            let start_1 = at.unwrap_or_else(|| Local::now().naive_local());
             let new_state = State {
                 start: start_1,
                 tags,
@@ -133,12 +133,16 @@ impl RTime {
     pub fn stop(&self, at: Option<NaiveDateTime>) {
         let home = self.settings.rustytime.home.clone();
         if let Some(state) = &self.state {
-            let stop = at.unwrap_or_else(|| Utc::now().naive_local());
+            let stop = at.unwrap_or_else(|| Local::now().naive_local());
+            // Save the frame first: state is only removed once the frame is safely on disk.
+            if let Err(e) = create_frame(state, stop, &self.settings) {
+                eprintln!("ERRO: Failed writing frames: {}", e);
+                std::process::exit(1);
+            }
             fs::remove_file(format!("{}{}", home, STATE_PATH))
-                .expect("ERRO: Failed removing state_file {}");
+                .expect("ERRO: Failed removing state_file");
 
             println!("Stopping frame [{}] at {}.", state.tags.join(" "), stop);
-            create_frame(state, stop, &self.settings);
         }
     }
 
@@ -198,29 +202,26 @@ impl RTime {
     }
 }
 
-fn write_all_frames(xs: Vec<Frame>, settings: &Settings) {
+/// Writes to a temp file and renames it over the old one, so the frames file
+/// is never left empty or truncated if writing fails or the process dies.
+fn write_all_frames(xs: Vec<Frame>, settings: &Settings) -> io::Result<()> {
     let path = format!("{}{}", settings.rustytime.home, FRAMES_PATH);
-    let _ = fs::remove_file(&path);
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .open(path)
-        .unwrap();
-
-    if let Err(e) = serde_json::to_writer(&file, &xs) {
-        eprintln!("Couldn't write to file: {}", e);
-    }
+    let tmp = format!("{}.tmp", path);
+    let mut file = File::create(&tmp)?;
+    file.write_all(&serde_json::to_vec(&xs)?)?;
+    file.sync_all()?;
+    fs::rename(&tmp, &path)
 }
 
-fn write_frame(x: Frame, settings: &Settings) {
+fn write_frame(x: Frame, settings: &Settings) -> io::Result<()> {
     let mut frames = read_frames(settings);
     frames.push(x);
-    write_all_frames(frames, settings);
+    write_all_frames(frames, settings)
 }
 
-fn create_frame(state: &State, at: NaiveDateTime, settings: &Settings) {
+fn create_frame(state: &State, at: NaiveDateTime, settings: &Settings) -> io::Result<()> {
     let frame = Frame::new(state.start, at, state.tags.clone());
-    write_frame(frame, settings);
+    write_frame(frame, settings)
 }
 fn read_file(path: String) -> Result<String, io::Error> {
     let mut file = File::open(path)?;

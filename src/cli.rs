@@ -1,7 +1,7 @@
 use core::fmt;
 use std::error::Error;
 
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, ParseError, Utc};
+use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, ParseError};
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
@@ -79,7 +79,7 @@ fn parse_tags(arg: &str) -> Result<String, TagParseError> {
 }
 
 fn parse_date(arg: &str) -> Result<NaiveDateTime, ParseError> {
-    let today = Utc::now().naive_local().date();
+    let today = Local::now().naive_local().date();
     // TODO: add more formats
     NaiveDateTime::parse_from_str(arg, "%Y-%m-%d %H:%M:%S")
         .or(NaiveDate::parse_from_str(arg, "%d.%m.%Y")

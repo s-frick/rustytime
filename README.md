@@ -89,12 +89,6 @@ or short
 rt log --format j
 ```
 
-or even shorter
-
-```shell
-rt log -f j
-```
-
 #### Csv log of all frames.
 
 ```shell
@@ -105,12 +99,6 @@ or short
 
 ```shell
 rt log --format c
-```
-
-or even shorter
-
-```shell
-rt log -f c
 ```
 
 #### Yaml log of all frames.
@@ -125,8 +113,14 @@ or short
 rt log --format y
 ```
 
-or even shorter
+#### Filter by date
 
 ```shell
-rt log -f y
+rt log --from 2026-11-01 --to 2026-12-01
+```
+
+or short
+
+```shell
+rt log -f 2026-11-01 -t 2026-12-01
 ```
