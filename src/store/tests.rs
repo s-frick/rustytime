@@ -1,6 +1,7 @@
 //! Contract tests every Store adapter must pass, plus fs-specific and config tests.
 
-use super::{fs::FsStore, memory::MemoryStore, open, Query, Store, StoreError};
+use super::{fs::FsStore, memory::MemoryStore, open, remote::RemoteStore, Query, Store, StoreError};
+use crate::server::spawn;
 use crate::frame::{Frame, Running};
 use crate::settings::Settings;
 use chrono::NaiveDateTime;
@@ -171,6 +172,34 @@ macro_rules! contract {
 
 contract!(memory, || Box::new(MemoryStore::default()));
 contract!(fs, || Box::new(FsStore::new(temp_dir("contract"))));
+contract!(remote, || Box::new(remote_store("secret")));
+
+/// Fresh server (own MemoryStore, token "secret") and a client sending `token`.
+fn remote_store(token: &str) -> RemoteStore {
+    let addr = spawn(Box::new(MemoryStore::default()), "127.0.0.1:0", Some("secret".into())).unwrap();
+    RemoteStore::new(&format!("http://{addr}"), Some(token.into()))
+}
+
+// --- remote-specific --------------------------------------------------------
+
+mod remote_only {
+    use super::*;
+
+    #[test]
+    fn wrong_token_is_unauthorized() {
+        let msg = remote_store("wrong").running().unwrap_err().to_string().to_lowercase();
+        assert!(msg.contains("unauthorized") || msg.contains("401"), "{msg}");
+    }
+
+    #[test]
+    fn unreachable_server_is_backend_error() {
+        // Bind and drop: nobody listens on that port anymore.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let s = RemoteStore::new(&format!("http://127.0.0.1:{port}"), None);
+        let r = s.running();
+        assert!(matches!(r, Err(StoreError::Backend(_))), "{r:?}");
+    }
+}
 
 // --- fs-specific ------------------------------------------------------------
 
@@ -357,5 +386,32 @@ mod config {
     #[test]
     fn memory_is_not_selectable() {
         assert!(toml::from_str::<Settings>("[store]\nkind = \"memory\"\n").is_err());
+    }
+
+    #[test]
+    fn remote_parses_with_optional_token() {
+        use crate::settings::StoreConfig;
+        let s = settings("[store]\nkind = \"remote\"\nurl = \"http://h:1\"\ntoken = \"x\"\n");
+        assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: Some("x".into()) });
+        let s = settings("[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n");
+        assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: None });
+        assert!(toml::from_str::<Settings>("[store]\nkind = \"remote\"\n").is_err(), "url is required");
+    }
+
+    #[test]
+    fn server_section_defaults() {
+        let s = settings("");
+        assert_eq!(s.server.bind, "127.0.0.1:7878");
+        assert_eq!(s.server.token, None);
+        let s = settings("[server]\ntoken = \"x\"\n");
+        assert_eq!((s.server.bind.as_str(), s.server.token.as_deref()), ("127.0.0.1:7878", Some("x")));
+    }
+
+    #[test]
+    fn remote_config_opens_working_store() {
+        let addr = spawn(Box::new(MemoryStore::default()), "127.0.0.1:0", Some("secret".into())).unwrap();
+        let s = settings(&format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"secret\"\n"));
+        run_one_frame(&s);
+        assert_eq!(open(&s).unwrap().frames(&Query::default()).unwrap().len(), 1);
     }
 }

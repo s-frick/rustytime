@@ -27,6 +27,27 @@ pub enum StoreConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
     },
+    /// Client of `rt server`.
+    Remote {
+        url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
+}
+
+/// `rt server` settings (`[server]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerConfig {
+    pub bind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self { bind: "127.0.0.1:7878".into(), token: None }
+    }
 }
 
 impl Default for StoreConfig {
@@ -42,6 +63,7 @@ pub struct Settings {
     #[serde(skip_serializing)]
     pub rustytime: Rustytime,
     pub store: StoreConfig,
+    pub server: ServerConfig,
 }
 
 impl Settings {
@@ -59,8 +81,13 @@ impl Settings {
             .build()?
             .try_deserialize()?;
         s.rustytime.home = expand(&s.rustytime.home)?;
-        let StoreConfig::Fs { path: Some(p) } = &mut s.store else { return Ok(s) };
-        *p = expand(p)?;
+        if let Some(t) = &mut s.server.token {
+            *t = expand(t)?;
+        }
+        match &mut s.store {
+            StoreConfig::Fs { path: Some(x) } | StoreConfig::Remote { token: Some(x), .. } => *x = expand(x)?,
+            _ => {}
+        }
         Ok(s)
     }
 }
@@ -208,6 +235,22 @@ mod tests {
             write_config(home, "[store]\nkind = \"fs\"\npath = \"~/tt\"\n");
             let s = Settings::new().unwrap();
             assert_eq!(s.store, StoreConfig::Fs { path: Some(home.join("tt").to_string_lossy().into_owned()) });
+        });
+    }
+
+    #[test]
+    fn expands_env_vars_in_tokens() {
+        with_home("token-expand", |home| {
+            std::env::set_var("RUSTYTIME_TEST_TOKEN", "t0k");
+            write_config(
+                home,
+                "[server]\ntoken = \"$RUSTYTIME_TEST_TOKEN\"\n[store]\nkind = \"remote\"\nurl = \"http://h:1\"\ntoken = \"$RUSTYTIME_TEST_TOKEN\"\n",
+            );
+            let s = Settings::new();
+            std::env::remove_var("RUSTYTIME_TEST_TOKEN");
+            let s = s.unwrap();
+            assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: Some("t0k".into()) });
+            assert_eq!(s.server.token.as_deref(), Some("t0k"));
         });
     }
 

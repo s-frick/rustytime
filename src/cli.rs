@@ -47,6 +47,12 @@ pub enum Commands {
         #[command(flatten)]
         range: Range,
     },
+    /// Serve the configured store over HTTP (foreground).
+    Server {
+        /// Address to listen on (default: `[server] bind`, 127.0.0.1:7878).
+        #[arg(long)]
+        bind: Option<String>,
+    },
     Version,
 }
 

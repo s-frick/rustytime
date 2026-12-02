@@ -1,6 +1,7 @@
 mod cli;
 mod frame;
 mod rtime;
+mod server;
 mod settings;
 mod store;
 
@@ -30,6 +31,9 @@ fn main() {
         eprintln!("ERRO: Failed loading config: {}", e);
         std::process::exit(1);
     });
+    if let Commands::Server { bind } = cmd {
+        serve(&settings, bind.as_deref().unwrap_or(&settings.server.bind));
+    }
     let store = store::open(&settings).unwrap_or_else(|e| {
         eprintln!("ERRO: {}", e);
         std::process::exit(1);
@@ -48,7 +52,7 @@ fn main() {
             let (from, to) = range.bounds();
             rtime::report(store, format, &tags, by, from, to)
         }
-        Commands::Version => unreachable!(),
+        Commands::Server { .. } | Commands::Version => unreachable!(),
     };
     match res {
         Ok(()) => {}
@@ -60,5 +64,23 @@ fn main() {
             eprintln!("ERRO: {}", e);
             std::process::exit(1);
         }
+    }
+}
+
+/// `rt server`: serves the configured (non-remote) store until killed.
+fn serve(settings: &Settings, bind: &str) -> ! {
+    let fail = |msg: String| -> ! {
+        eprintln!("ERRO: {}", msg);
+        std::process::exit(1);
+    };
+    if let settings::StoreConfig::Remote { .. } = settings.store {
+        fail("rt server can't serve a remote store; configure [store] kind = \"fs\".".into());
+    }
+    let store = store::open(settings).unwrap_or_else(|e| fail(e.to_string()));
+    let token = settings.server.token.clone();
+    let addr = server::spawn(store, bind, token).unwrap_or_else(|e| fail(e));
+    eprintln!("listening on {}", addr);
+    loop {
+        std::thread::park();
     }
 }

@@ -30,6 +30,7 @@ A constantly changing list of things that work or should work in future.
   - [x] filter by tags, time ranges
 - [x] Aggregations
 - [x] Reports `rt report`
+- [x] Server mode `rt server` and `remote` store
 
 ## Install
 
@@ -43,11 +44,11 @@ The config lives in `~/.config/rustytime/config/config.toml` and is created on f
 
 ```toml
 [store]
-kind = "fs"            # JSON files under <path>/data (the only adapter so far)
+kind = "fs"            # JSON files under <path>/data; or "remote", see Server mode
 path = "~/timetracking" # optional, default ~/.config/rustytime; ~ and $VARS are expanded
 ```
 
-`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `remote` (client of an `rt server`), `postgres`, `sqlite`, `git`.
+`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `postgres`, `sqlite`, `git`.
 
 ## Usage
 
@@ -166,3 +167,44 @@ Shows every tag combination containing `kunde` plus a total. Multiple tags are A
 ```shell
 rt report +kunde --by week --last-month --format csv
 ```
+
+### Server mode
+
+Run `rt server` on one machine and point your other machines at it; all of them then track into the same store. It serves the store configured on the server (it refuses a `remote` store) and logs one line per request to stderr.
+
+```shell
+rt server                     # binds [server] bind, default 127.0.0.1:7878
+rt server --bind 0.0.0.0:7878
+```
+
+Server config:
+
+```toml
+[server]
+bind = "127.0.0.1:7878"
+token = "$RT_TOKEN"   # $VARS are expanded; required unless bind is loopback
+```
+
+Client config:
+
+```toml
+[store]
+kind = "remote"
+url = "https://rt.example.com"
+token = "$RT_TOKEN"
+```
+
+The server speaks plain HTTP. Off your own machine, put TLS in front with a reverse proxy (Caddy, nginx) or reach it over Tailscale. Without a token it only binds to loopback.
+
+All routes need `Authorization: Bearer <token>` and speak JSON:
+
+| Method | Path | Body / query | Returns |
+|---|---|---|---|
+| GET | `/v1/running` | | running frame or `null` |
+| POST | `/v1/start` | `{"tags": [..], "at": "2026-11-30T08:00:00"}` | the closed frame or `null` |
+| POST | `/v1/stop` | `{"at": "2026-11-30T09:00:00"}` | the closed frame |
+| GET | `/v1/frames` | `?from=&to=&tag=a&tag=b` (tags AND-combined) | frames |
+
+Times are naive local times sent by the client; devices in different time zones are not normalized.
+
+To migrate, copy your `data/` directory (e.g. `~/.config/rustytime/data`) to the server.

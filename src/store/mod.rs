@@ -1,11 +1,13 @@
 //! The Store seam: where Frames and the Running frame live (see CONTEXT.md).
-//! Adapters: `fs` (default), `memory` (tests). Callers pass all times; a Store never reads the clock.
+//! Adapters: `fs` (default), `remote` (client of `rt server`), `memory` (tests). Callers pass all times; a Store never reads the clock.
 
 use crate::frame::{Frame, Running, Tag};
 use chrono::NaiveDateTime;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub mod fs;
+pub mod remote;
 #[cfg(test)]
 pub mod memory;
 #[cfg(test)]
@@ -16,6 +18,9 @@ pub fn open(s: &crate::settings::Settings) -> Result<Box<dyn Store>, StoreError>
     match &s.store {
         crate::settings::StoreConfig::Fs { path } => {
             Ok(Box::new(fs::FsStore::new(path.as_ref().unwrap_or(&s.rustytime.home))))
+        }
+        crate::settings::StoreConfig::Remote { url, token } => {
+            Ok(Box::new(remote::RemoteStore::new(url, token.clone())))
         }
     }
 }
@@ -31,7 +36,7 @@ pub struct Query {
     pub tags: Vec<Tag>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StoreError {
     /// `stop` with no running frame.
     NotRunning,
