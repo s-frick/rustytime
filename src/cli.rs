@@ -17,7 +17,7 @@ pub enum Commands {
     Start {
         #[arg(value_parser = parse_date, short, long)]
         at: Option<NaiveDateTime>,
-        #[arg(value_parser = parse_tags)]
+        #[arg(value_parser = parse_tags, required = true)]
         tags: Vec<String>,
     },
     Stop {

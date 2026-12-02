@@ -16,7 +16,12 @@ fn main() {
     match Cli::parse().cmd {
         // TODO: make commands separate structs
         cli::Commands::Start { at, tags } => rtime.start(cli::Commands::Start { at, tags }),
-        cli::Commands::Stop { at } => rtime.stop(at),
+        cli::Commands::Stop { at } => {
+            if !rtime.stop(at) {
+                eprintln!("No frame started.");
+                std::process::exit(1);
+            }
+        }
         cli::Commands::Status => rtime.status(),
         cli::Commands::Log { format, from, to } => rtime.log(format, from, to),
         cli::Commands::Version => println!("RustyTime v{}", VERSION),

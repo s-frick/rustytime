@@ -79,10 +79,6 @@ impl RTime {
     }
     pub fn start(&self, cmd: Commands) {
         if let Commands::Start { at, tags } = cmd {
-            if tags.len() == 0 {
-                eprintln!("ERRO: At least one tag is required.");
-                return;
-            }
             let home = self.settings.rustytime.home.clone();
             self.stop(at);
 
@@ -96,6 +92,7 @@ impl RTime {
             match new_state_str {
                 Err(serde_json::Error { .. }) => {
                     eprintln!("ERRO: Failed serializing state");
+                    std::process::exit(1);
                 }
 
                 Ok(state_str) => {
@@ -130,7 +127,8 @@ impl RTime {
         }
     }
 
-    pub fn stop(&self, at: Option<NaiveDateTime>) {
+    /// Returns false if no frame was running.
+    pub fn stop(&self, at: Option<NaiveDateTime>) -> bool {
         let home = self.settings.rustytime.home.clone();
         if let Some(state) = &self.state {
             let stop = at.unwrap_or_else(|| Local::now().naive_local());
@@ -151,6 +149,7 @@ impl RTime {
 
             println!("Stopping frame [{}] at {}.", state.tags.join(" "), stop);
         }
+        self.state.is_some()
     }
 
     pub fn status(&self) {
