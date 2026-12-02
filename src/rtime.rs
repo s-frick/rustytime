@@ -134,6 +134,13 @@ impl RTime {
         let home = self.settings.rustytime.home.clone();
         if let Some(state) = &self.state {
             let stop = at.unwrap_or_else(|| Local::now().naive_local());
+            if stop < state.start {
+                eprintln!(
+                    "ERRO: Stop time {} is before start time {}.",
+                    stop, state.start
+                );
+                std::process::exit(1);
+            }
             // Save the frame first: state is only removed once the frame is safely on disk.
             if let Err(e) = create_frame(state, stop, &self.settings) {
                 eprintln!("ERRO: Failed writing frames: {}", e);
