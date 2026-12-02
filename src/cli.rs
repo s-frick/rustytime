@@ -1,8 +1,8 @@
 use core::fmt;
 use std::error::Error;
 
-use chrono::{Datelike, Local,NaiveDate, NaiveDateTime, NaiveTime, ParseError};
-use clap::{Parser, Subcommand, ValueEnum};
+use chrono::{Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, ParseError};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Parser)]
 #[command(name = "rt")] //  rr - rusty times
@@ -28,12 +28,95 @@ pub enum Commands {
     Log {
         #[arg(long, num_args = 0..=1, value_name="FORMAT", default_value_t = Format::Json, default_missing_value = "json", value_enum)]
         format: Format,
-        #[arg(value_parser = parse_date, short, long)]
-        from: Option<NaiveDateTime>,
-        #[arg(value_parser = parse_date_end, short, long)]
-        to: Option<NaiveDateTime>,
+        /// Only frames containing all of these tags.
+        #[arg(value_parser = parse_tags)]
+        tags: Vec<String>,
+        #[command(flatten)]
+        range: Range,
+    },
+    /// Sum up tracked time per tag combination.
+    Report {
+        #[arg(long, num_args = 0..=1, value_name="FORMAT", default_value_t = Format::Pretty, default_missing_value = "pretty", value_enum)]
+        format: Format,
+        /// Only frames containing all of these tags.
+        #[arg(value_parser = parse_tags)]
+        tags: Vec<String>,
+        /// Group by period.
+        #[arg(long, value_enum)]
+        by: Option<By>,
+        #[command(flatten)]
+        range: Range,
     },
     Version,
+}
+
+/// Time range: `--from`/`--to` or exactly one shortcut.
+#[derive(Debug, Args, Clone)]
+pub struct Range {
+    #[arg(value_parser = parse_date, short, long, conflicts_with = "shortcut")]
+    pub from: Option<NaiveDateTime>,
+    #[arg(value_parser = parse_date_end, short, long, conflicts_with = "shortcut")]
+    pub to: Option<NaiveDateTime>,
+    #[arg(long, group = "shortcut")]
+    pub today: bool,
+    #[arg(long, group = "shortcut")]
+    pub yesterday: bool,
+    /// Current ISO week (Mon–Sun).
+    #[arg(long, group = "shortcut")]
+    pub week: bool,
+    #[arg(long, group = "shortcut")]
+    pub last_week: bool,
+    /// Current calendar month.
+    #[arg(long, group = "shortcut")]
+    pub month: bool,
+    #[arg(long, group = "shortcut")]
+    pub last_month: bool,
+}
+
+impl Range {
+    /// Resolves shortcuts to `[from, to)`.
+    pub fn bounds(&self) -> (Option<NaiveDateTime>, Option<NaiveDateTime>) {
+        let today = Local::now().date_naive();
+        let first = today.with_day(1).unwrap();
+        let shortcuts = [
+            (self.today, today, By::Day),
+            (self.yesterday, today - Days::new(1), By::Day),
+            (self.week, today, By::Week),
+            (self.last_week, today - Days::new(7), By::Week),
+            (self.month, today, By::Month),
+            (self.last_month, first - Days::new(1), By::Month),
+        ];
+        match shortcuts.iter().find(|s| s.0) {
+            Some(&(_, d, by)) => {
+                let (_, start, next) = period(d, by);
+                (Some(start.and_time(NaiveTime::MIN)), Some(next.and_time(NaiveTime::MIN)))
+            }
+            None => (self.from, self.to),
+        }
+    }
+}
+
+#[derive(ValueEnum, Debug, Copy, Clone, PartialEq, Eq)]
+pub enum By {
+    Day,
+    Week,
+    Month,
+}
+
+/// Period containing `d`: (key, first day, first day of the next period).
+pub fn period(d: NaiveDate, by: By) -> (String, NaiveDate, NaiveDate) {
+    match by {
+        By::Day => (d.to_string(), d, d + Days::new(1)),
+        By::Week => {
+            let w = d.iso_week();
+            let mon = d - Days::new(d.weekday().num_days_from_monday() as u64);
+            (format!("{}-W{:02}", w.year(), w.week()), mon, mon + Days::new(7))
+        }
+        By::Month => {
+            let first = d.with_day(1).unwrap();
+            (d.format("%Y-%m").to_string(), first, first + Months::new(1))
+        }
+    }
 }
 
 #[derive(ValueEnum, Debug, Copy, Clone, PartialEq, Eq)]

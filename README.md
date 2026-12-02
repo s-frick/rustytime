@@ -21,15 +21,15 @@ A constantly changing list of things that work or should work in future.
   - [ ] stop on start
   - [ ] allow start/stop times in future
   - [ ] ...
-- [ ] Frame Log
-  - [ ] basic Frame Log functionality `rustytime log`
+- [x] Frame Log
+  - [x] basic Frame Log functionality `rustytime log`
   - [x] pretty log `rustytime log --format pretty`
   - [x] json log `rustytime log --format json`
   - [x] csv log `rustytime log --format csv`
   - [x] yaml log `rustytime log --format yaml`
-  - [ ] filter by tags, time ranges
-- [ ] Aggregations
-- [ ] Reports
+  - [x] filter by tags, time ranges
+- [x] Aggregations
+- [x] Reports `rt report`
 
 ## Install
 
@@ -123,4 +123,34 @@ or short
 
 ```shell
 rt log -f 2026-11-01 -t 2026-12-01
+```
+
+#### Filter by tags
+
+Only frames containing all given tags.
+
+```shell
+rt log +kunde +dev
+```
+
+#### Range shortcuts
+
+Instead of `--from`/`--to` use exactly one of `--today`, `--yesterday`, `--week`, `--last-week`, `--month`, `--last-month` (ISO weeks Mon–Sun, calendar months, local time).
+
+```shell
+rt log --last-week
+```
+
+### Report
+
+Sum up tracked time per tag combination. Frames are split at midnight/week/month boundaries and clipped to the range; a running frame is ignored.
+
+```shell
+rt report +kunde
+```
+
+Shows every tag combination containing `kunde` plus a total. Multiple tags are AND-combined. Group by period with `--by day|week|month`, choose the output with `--format pretty|json|yaml|csv` (default pretty). Range options are the same as for `log`.
+
+```shell
+rt report +kunde --by week --last-month --format csv
 ```

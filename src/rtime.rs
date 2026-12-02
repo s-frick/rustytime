@@ -1,11 +1,13 @@
 use crate::{
-    cli::{Commands, Format},
+    cli::{period, By, Commands, Format},
     settings::Settings,
 };
-use chrono::{Local, NaiveDateTime};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime};
 use core::panic;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, Write},
 };
@@ -47,6 +49,11 @@ impl Frame {
             end,
             tags,
         }
+    }
+
+    /// AND filter: frame has every tag in `tags`.
+    fn has_tags(&self, tags: &[Tag]) -> bool {
+        tags.iter().all(|t| self.tags.contains(t))
     }
 }
 
@@ -162,10 +169,11 @@ impl RTime {
         }
     }
 
-    pub fn log(&self, format: Format, from: Option<NaiveDateTime>, to: Option<NaiveDateTime>) {
+    pub fn log(&self, format: Format, tags: &[Tag], from: Option<NaiveDateTime>, to: Option<NaiveDateTime>) {
         let mut filtered_frames = self
             .frames
             .iter()
+            .filter(|f| f.has_tags(tags))
             // Overlap: frames partially inside [from, to) are included.
             .filter(|f| from.map_or(true, |t| f.end > t) && to.map_or(true, |t| f.start < t))
             .collect::<Vec<_>>();
@@ -220,6 +228,184 @@ impl RTime {
         });
         let _ = wtr.flush();
     }
+
+    pub fn report(
+        &self,
+        format: Format,
+        tags: &[Tag],
+        by: Option<By>,
+        from: Option<NaiveDateTime>,
+        to: Option<NaiveDateTime>,
+    ) {
+        let rows = aggregate(&self.frames, tags, by, from, to);
+        match format {
+            Format::Pretty => report_pretty(&rows, by),
+            Format::Json => println!("{}", serde_json::to_string(&rows).unwrap()),
+            Format::Yaml => print!("{}", serde_yaml::to_string(&rows).unwrap()),
+            Format::Csv => report_csv(&rows),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Row {
+    period: String,
+    period_start: NaiveDate,
+    period_end: NaiveDate,
+    kind: &'static str,
+    tags: String,
+    minutes: i64,
+    hours: f64,
+}
+
+fn row(period: &str, start: NaiveDate, end: NaiveDate, kind: &'static str, tags: String, secs: i64) -> Row {
+    Row {
+        period: period.to_string(),
+        period_start: start,
+        period_end: end,
+        kind,
+        tags,
+        minutes: secs / 60,
+        hours: (secs as f64 / 36.0).round() / 100.0,
+    }
+}
+
+fn tag_key(tags: &[Tag]) -> String {
+    let mut t = tags.to_vec();
+    t.sort();
+    t.dedup();
+    t.join(" ")
+}
+
+/// Durations clipped to `[from, to)` and split at period boundaries, summed per
+/// period and exact tag set. Each period ends with a total row; with `by` a
+/// grand total follows.
+fn aggregate(
+    frames: &[Frame],
+    filter: &[Tag],
+    by: Option<By>,
+    from: Option<NaiveDateTime>,
+    to: Option<NaiveDateTime>,
+) -> Vec<Row> {
+    // first day of period -> (key, last day, tag set -> seconds)
+    let mut periods: BTreeMap<NaiveDate, (String, NaiveDate, BTreeMap<String, i64>)> = BTreeMap::new();
+    let mut extent: Option<(NaiveDateTime, NaiveDateTime)> = None;
+    for f in frames.iter().filter(|f| f.has_tags(filter)) {
+        let mut s = from.map_or(f.start, |t| t.max(f.start));
+        let e = to.map_or(f.end, |t| t.min(f.end));
+        if s >= e {
+            continue;
+        }
+        extent = Some(extent.map_or((s, e), |(a, b)| (a.min(s), b.max(e))));
+        let tags = tag_key(&f.tags);
+        while s < e {
+            let (key, first, next) = match by {
+                Some(by) => period(s.date(), by),
+                None => ("total".to_string(), NaiveDate::MIN, NaiveDate::MAX),
+            };
+            let end = e.min(next.and_time(NaiveTime::MIN));
+            let p = periods
+                .entry(first)
+                .or_insert_with(|| (key, next.pred_opt().unwrap(), BTreeMap::new()));
+            *p.2.entry(tags.clone()).or_default() += (end - s).num_seconds();
+            s = end;
+        }
+    }
+    let Some((min, max)) = extent else { return vec![] };
+    let last_day = |t: NaiveDateTime| (t - Duration::seconds(1)).date();
+    let total_start = from.unwrap_or(min).date();
+    let total_end = last_day(to.unwrap_or(max));
+    let filter_key = tag_key(filter);
+
+    let mut rows = vec![];
+    let mut grand = 0;
+    for (first, (key, last, combos)) in periods {
+        let (ps, pe) = match by {
+            Some(_) => (
+                from.map_or(first, |t| first.max(t.date())),
+                to.map_or(last, |t| last.min(last_day(t))),
+            ),
+            None => (total_start, total_end),
+        };
+        let mut combos: Vec<_> = combos.into_iter().collect();
+        combos.sort_by_key(|c| Reverse(c.1)); // stable: ties stay sorted by tags
+        let total: i64 = combos.iter().map(|c| c.1).sum();
+        grand += total;
+        for (tags, secs) in combos {
+            rows.push(row(&key, ps, pe, "combo", tags, secs));
+        }
+        rows.push(row(&key, ps, pe, "total", filter_key.clone(), total));
+    }
+    if by.is_some() {
+        rows.push(row("total", total_start, total_end, "total", filter_key, grand));
+    }
+    rows
+}
+
+const WEEKDAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const MONTHS: [&str; 12] = [
+    "Januar", "Februar", "März", "April", "Mai", "Juni",
+    "Juli", "August", "September", "Oktober", "November", "Dezember",
+];
+
+fn label(r: &Row, by: Option<By>) -> String {
+    let (s, e) = (r.period_start, r.period_end);
+    let wd = |d: NaiveDate| WEEKDAYS[d.weekday().num_days_from_monday() as usize];
+    match (by, r.period.as_str()) {
+        (None, _) | (_, "total") => format!("Total ({} – {})", s, e),
+        (Some(By::Day), p) => format!("{} ({})", p, wd(s)),
+        (Some(By::Week), p) => format!(
+            "{} ({} {} – {} {})",
+            p,
+            wd(s),
+            s.format("%d.%m."),
+            wd(e),
+            e.format("%d.%m.")
+        ),
+        (Some(By::Month), p) => format!("{} ({})", p, MONTHS[s.month0() as usize]),
+    }
+}
+
+fn report_pretty(rows: &[Row], by: Option<By>) {
+    if rows.is_empty() {
+        println!("No frames tracked.");
+        return;
+    }
+    let mut period = "";
+    for r in rows {
+        if r.period != period {
+            if !period.is_empty() {
+                println!();
+            }
+            println!("{}", label(r, by));
+            period = &r.period;
+        }
+        let text = match (r.kind, r.tags.as_str()) {
+            ("total", "") => "total".to_string(),
+            ("total", t) => format!("total [{}]", t),
+            (_, t) => t.to_string(),
+        };
+        println!("  {:>3}h {:02}m  {}", r.minutes / 60, r.minutes % 60, text);
+    }
+}
+
+fn report_csv(rows: &[Row]) {
+    let mut wtr = csv::Writer::from_writer(io::stdout());
+    wtr.write_record(["period", "period_start", "period_end", "kind", "tags", "minutes", "hours"])
+        .unwrap();
+    for r in rows {
+        wtr.write_record([
+            r.period.clone(),
+            r.period_start.to_string(),
+            r.period_end.to_string(),
+            r.kind.to_string(),
+            r.tags.clone(),
+            r.minutes.to_string(),
+            format!("{:.2}", r.hours),
+        ])
+        .unwrap();
+    }
+    let _ = wtr.flush();
 }
 
 /// Writes to a temp file and renames it over the old one, so the frames file

@@ -11,10 +11,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let cmd = Cli::parse().cmd;
-    if let cli::Commands::Log { from: Some(from), to: Some(to), .. } = cmd {
-        if from > to {
-            eprintln!("--from must not be after --to.");
-            std::process::exit(1);
+    if let cli::Commands::Log { range, .. } | cli::Commands::Report { range, .. } = &cmd {
+        if let (Some(from), Some(to)) = range.bounds() {
+            if from > to {
+                eprintln!("--from must not be after --to.");
+                std::process::exit(1);
+            }
         }
     }
     if let cli::Commands::Version = cmd {
@@ -37,7 +39,14 @@ fn main() {
             }
         }
         cli::Commands::Status => rtime.status(),
-        cli::Commands::Log { format, from, to } => rtime.log(format, from, to),
+        cli::Commands::Log { format, tags, range } => {
+            let (from, to) = range.bounds();
+            rtime.log(format, &tags, from, to)
+        }
+        cli::Commands::Report { format, tags, by, range } => {
+            let (from, to) = range.bounds();
+            rtime.report(format, &tags, by, from, to)
+        }
         cli::Commands::Version => unreachable!(),
     }
 }
