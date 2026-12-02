@@ -1,11 +1,10 @@
-use std::{fs, io::Write};
+use std::{fs, io, path::Path};
 
-use config::{Config, File};
-use glob::{glob, Paths};
+use config::{Config, ConfigError, File};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-#[allow(unused)]
+#[serde(default)]
 pub struct Rustytime {
     pub home: String,
 }
@@ -20,58 +19,161 @@ impl Default for Rustytime {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
-#[allow(unused)]
+#[serde(default)]
 pub struct Settings {
     pub rustytime: Rustytime,
 }
 
 impl Settings {
-    pub fn new() -> Result<Self, config::ConfigError> {
-        // TODO: make this more robust, handle case where rusty's home not yet exists
-        let home = shellexpand::full("~/.config/rustytime").unwrap();
-        // Only *.toml, so editor swap/backup files don't break loading.
-        let home_glob = format!("{}/config/*.toml", home);
-        let settings = Config::builder()
-            .add_source(find_config(home_glob, home.to_string()))
-            .build()?;
+    pub fn new() -> Result<Self, ConfigError> {
+        let home = shellexpand::full("~/.config/rustytime")
+            .map_err(|e| ConfigError::Message(e.to_string()))?;
+        let dir = format!("{home}/config");
+        let path = format!("{dir}/config.toml");
+        if !Path::new(&path).exists() {
+            create_config(&dir, &path)
+                .map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
+        }
 
-        let mut s: Self = settings.try_deserialize()?;
+        let mut s: Self = Config::builder()
+            .add_source(File::from(Path::new(&path)))
+            .build()?
+            .try_deserialize()?;
         s.rustytime.home = shellexpand::full(&s.rustytime.home)
-            .map_err(|e| config::ConfigError::Message(e.to_string()))?
+            .map_err(|e| ConfigError::Message(e.to_string()))?
             .to_string();
         Ok(s)
     }
 }
 
-fn create_config(home: &str, home_glob: &str) -> Paths {
-    let path = format!("{}/config/config.toml", home);
-    let prefix = std::path::Path::new(path.as_str()).parent().unwrap();
-    std::fs::create_dir_all(prefix).unwrap();
-    let mut f = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .open(path)
-        .unwrap();
-
-    let s = Settings::default();
-    f.write_all(toml::to_string_pretty(&s).unwrap().as_bytes())
-        .unwrap();
-    glob(home_glob).unwrap()
+fn create_config(dir: &str, path: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let toml = toml::to_string_pretty(&Settings::default()).expect("default settings serialize");
+    fs::write(path, toml)
 }
 
-fn find_config(
-    home_glob: String,
-    home: String,
-) -> Vec<File<config::FileSourceFile, config::FileFormat>> {
-    let files = glob(home_glob.as_str())
-        .unwrap()
-        .map(|path| File::from(path.unwrap()))
-        .collect::<Vec<_>>();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{path::Path, sync::Mutex};
 
-    match files.as_slice() {
-        [] => create_config(home.as_str(), home_glob.as_str())
-            .map(|path| File::from(path.unwrap()))
-            .collect::<Vec<_>>(),
-        _ => files,
+    // HOME is process-global; tests touching it must not run concurrently.
+    static HOME_LOCK: Mutex<()> = Mutex::new(());
+
+    fn with_home(name: &str, f: impl FnOnce(&Path)) {
+        let _g = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("rustytime-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let old = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        f(&home);
+        match old {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    fn write_config(home: &Path, content: &str) {
+        let dir = home.join(".config/rustytime/config");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("config.toml"), content).unwrap();
+    }
+
+    fn default_home(home: &Path) -> String {
+        home.join(".config/rustytime").to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn creates_default_config_when_missing() {
+        with_home("fresh", |home| {
+            let s = Settings::new().unwrap();
+            assert_eq!(s.rustytime.home, default_home(home));
+            assert!(home.join(".config/rustytime/config/config.toml").is_file());
+        });
+    }
+
+    #[test]
+    fn empty_config_falls_back_to_defaults() {
+        with_home("empty", |home| {
+            write_config(home, "");
+            assert_eq!(Settings::new().unwrap().rustytime.home, default_home(home));
+        });
+    }
+
+    #[test]
+    fn corrupt_config_is_an_error() {
+        with_home("corrupt", |home| {
+            write_config(home, "this is = = not toml");
+            assert!(Settings::new().is_err());
+        });
+    }
+
+    fn config_dir(home: &Path) -> std::path::PathBuf {
+        home.join(".config/rustytime/config")
+    }
+
+    #[test]
+    fn ignores_non_toml_files_next_to_config() {
+        with_home("non-toml", |home| {
+            write_config(home, "[rustytime]\nhome = \"/custom\"\n");
+            fs::write(config_dir(home).join("config.toml~"), "garbage = = =").unwrap();
+            fs::write(config_dir(home).join(".config.toml.swp"), "garbage = = =").unwrap();
+            assert_eq!(Settings::new().unwrap().rustytime.home, "/custom");
+        });
+    }
+
+    #[test]
+    fn creates_config_when_only_non_toml_files_exist() {
+        with_home("only-bak", |home| {
+            fs::create_dir_all(config_dir(home)).unwrap();
+            fs::write(config_dir(home).join("foo.bak"), "garbage = = =").unwrap();
+            assert_eq!(Settings::new().unwrap().rustytime.home, default_home(home));
+            assert!(config_dir(home).join("config.toml").is_file());
+        });
+    }
+
+    #[test]
+    fn expands_tilde_and_env_vars_in_home() {
+        with_home("expand", |home| {
+            write_config(home, "[rustytime]\nhome = \"~/data\"\n");
+            assert_eq!(Settings::new().unwrap().rustytime.home, home.join("data").to_string_lossy());
+
+            std::env::set_var("RUSTYTIME_TEST_DIR", "/from-env");
+            write_config(home, "[rustytime]\nhome = \"$RUSTYTIME_TEST_DIR/x\"\n");
+            let s = Settings::new();
+            std::env::remove_var("RUSTYTIME_TEST_DIR");
+            assert_eq!(s.unwrap().rustytime.home, "/from-env/x");
+        });
+    }
+
+    #[test]
+    fn undefined_env_var_in_home_is_an_error() {
+        with_home("undefined-var", |home| {
+            std::env::remove_var("RUSTYTIME_TEST_UNDEFINED");
+            write_config(home, "[rustytime]\nhome = \"$RUSTYTIME_TEST_UNDEFINED/x\"\n");
+            assert!(Settings::new().is_err());
+        });
+    }
+
+    #[test]
+    fn only_config_toml_is_read() {
+        with_home("single-file", |home| {
+            write_config(home, "[rustytime]\nhome = \"/a\"\n");
+            fs::write(config_dir(home).join("zz.toml"), "[rustytime]\nhome = \"/b\"\n").unwrap();
+            assert_eq!(Settings::new().unwrap().rustytime.home, "/a");
+        });
+    }
+
+    #[test]
+    fn unwritable_home_is_an_error_not_a_panic() {
+        with_home("unwritable", |home| {
+            // HOME is a regular file, so the config dir can't be created.
+            let file = home.join("not-a-dir");
+            fs::write(&file, "").unwrap();
+            std::env::set_var("HOME", &file);
+            assert!(Settings::new().is_err());
+        });
     }
 }

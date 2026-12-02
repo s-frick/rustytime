@@ -73,13 +73,19 @@ impl Error for TagParseError {
 }
 
 fn parse_tags(arg: &str) -> Result<String, TagParseError> {
-    arg.strip_prefix('+')
-        .map(|t| t.to_string())
-        .ok_or(TagParseError::new("Tag must start with '+'"))
+    match arg.strip_prefix('+') {
+        Some("") => Err(TagParseError::new("Tag must not be empty")),
+        Some(t) => Ok(t.to_string()),
+        None => Err(TagParseError::new("Tag must start with '+'")),
+    }
 }
 
 fn parse_day(arg: &str) -> Result<NaiveDate, ParseError> {
-    NaiveDate::parse_from_str(arg, "%d.%m.%Y").or(NaiveDate::parse_from_str(arg, "%Y-%m-%d"))
+    // MM-DD: chrono needs a year, so assume the current one.
+    let this_year = format!("{}-{}", Local::now().year(), arg);
+    NaiveDate::parse_from_str(arg, "%d.%m.%Y")
+        .or(NaiveDate::parse_from_str(arg, "%Y-%m-%d"))
+        .or(NaiveDate::parse_from_str(&this_year, "%Y-%m-%d"))
 }
 
 /// Exclusive upper bound: a bare date means "up to and including that day".
@@ -120,5 +126,94 @@ mod tests {
         assert!(parse_date("j").is_err());
         assert_eq!(parse_date_end("2026-11-30").unwrap(), dt("2026-12-01 00:00:00"));
         assert_eq!(parse_date_end("2026-11-30 12:00:00").unwrap(), dt("2026-11-30 12:00:00"));
+    }
+
+    #[test]
+    fn parses_time_only_as_today() {
+        let today = Local::now().date_naive();
+        assert_eq!(parse_date("17:30").unwrap(), today.and_hms_opt(17, 30, 0).unwrap());
+        assert_eq!(parse_date("17:30:15").unwrap(), today.and_hms_opt(17, 30, 15).unwrap());
+    }
+
+    #[test]
+    fn parses_month_day_without_time_as_current_year() {
+        let y = Local::now().year();
+        let want = NaiveDate::from_ymd_opt(y, 11, 30).unwrap().and_time(NaiveTime::MIN);
+        assert_eq!(parse_date("11-30").unwrap(), want);
+    }
+
+    fn parse(args: &[&str]) -> Result<Commands, clap::Error> {
+        Cli::try_parse_from(std::iter::once("rt").chain(args.iter().copied())).map(|c| c.cmd)
+    }
+
+    #[test]
+    fn start_requires_tags() {
+        assert!(parse(&["start"]).is_err());
+    }
+
+    #[test]
+    fn start_rejects_tag_without_plus() {
+        let err = parse(&["start", "foo"]).unwrap_err();
+        assert!(err.to_string().contains("Tag must start with '+'"), "{err}");
+    }
+
+    #[test]
+    fn start_strips_plus_from_tags() {
+        match parse(&["start", "+a", "+b"]).unwrap() {
+            Commands::Start { tags, at } => {
+                assert_eq!(tags, ["a", "b"]);
+                assert_eq!(at, None);
+            }
+            c => panic!("unexpected {c:?}"),
+        }
+    }
+
+    #[test]
+    fn start_rejects_empty_tag() {
+        assert!(parse(&["start", "+"]).is_err());
+        assert!(parse(&["start", "+a", "+"]).is_err());
+    }
+
+    #[test]
+    fn end_date_rolls_over_month_and_year() {
+        let dt = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
+        assert_eq!(parse_date_end("30.11.2026").unwrap(), dt("2026-12-01 00:00:00"));
+        assert_eq!(parse_date_end("31.12.2026").unwrap(), dt("2027-01-01 00:00:00"));
+        assert_eq!(parse_date_end("2026-12-31").unwrap(), dt("2027-01-01 00:00:00"));
+    }
+
+    #[test]
+    fn end_date_with_time_is_not_shifted() {
+        let y = Local::now().year();
+        let today = Local::now().date_naive();
+        let at = |d: NaiveDate| d.and_hms_opt(17, 30, 0).unwrap();
+        assert_eq!(parse_date_end("11-30 17:30").unwrap(), at(NaiveDate::from_ymd_opt(y, 11, 30).unwrap()));
+        assert_eq!(parse_date_end("17:30").unwrap(), at(today));
+    }
+
+    #[test]
+    fn rejects_invalid_dates_and_times() {
+        for arg in [
+            "31.02.2026", "00.01.2026", "2026-13-01", "2026-02-30",
+            "25:00", "12:60", "12:00:61", "2026-11-30 24:00:00", "",
+        ] {
+            assert!(parse_date(arg).is_err(), "{arg:?} should be rejected");
+            assert!(parse_date_end(arg).is_err(), "{arg:?} should be rejected as end");
+        }
+    }
+
+    fn log_format(args: &[&str]) -> Format {
+        match parse(args).unwrap() {
+            Commands::Log { format, .. } => format,
+            c => panic!("unexpected {c:?}"),
+        }
+    }
+
+    #[test]
+    fn log_format_defaults_to_json() {
+        assert_eq!(log_format(&["log"]), Format::Json);
+        assert_eq!(log_format(&["log", "--format"]), Format::Json);
+        assert_eq!(log_format(&["log", "--format", "-f", "2026-11-30"]), Format::Json);
+        assert_eq!(log_format(&["log", "--format", "yaml"]), Format::Yaml);
     }
 }

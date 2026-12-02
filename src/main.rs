@@ -11,6 +11,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let cmd = Cli::parse().cmd;
+    if let cli::Commands::Log { from: Some(from), to: Some(to), .. } = cmd {
+        if from > to {
+            eprintln!("--from must not be after --to.");
+            std::process::exit(1);
+        }
+    }
     if let cli::Commands::Version = cmd {
         println!("RustyTime v{}", VERSION);
         return;
