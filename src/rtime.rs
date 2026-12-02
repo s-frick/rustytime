@@ -176,11 +176,25 @@ impl RTime {
         match filtered_frames.as_slice() {
             [] => println!("No frames tracked."),
             xs @ [..] => match format {
-                Format::Pretty => todo!(),
+                Format::Pretty => self.log_pretty(xs),
                 Format::Json => self.log_json(xs),
                 Format::Yaml => self.log_yaml(xs),
                 Format::Csv => self.log_csv(xs),
             },
+        }
+    }
+
+    fn log_pretty(&self, xs: &[&Frame]) {
+        for f in xs {
+            let mins = (f.end - f.start).num_minutes();
+            println!(
+                "{} - {}  {:>3}h {:02}m  [{}]",
+                f.start.format("%Y-%m-%d %H:%M"),
+                f.end.format("%Y-%m-%d %H:%M"),
+                mins / 60,
+                mins % 60,
+                f.tags.join(" ")
+            );
         }
     }
 

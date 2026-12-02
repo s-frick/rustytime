@@ -23,7 +23,7 @@ A constantly changing list of things that work or should work in future.
   - [ ] ...
 - [ ] Frame Log
   - [ ] basic Frame Log functionality `rustytime log`
-  - [ ] pretty log `rustytime log --format pretty`
+  - [x] pretty log `rustytime log --format pretty`
   - [x] json log `rustytime log --format json`
   - [x] csv log `rustytime log --format csv`
   - [x] yaml log `rustytime log --format yaml`
