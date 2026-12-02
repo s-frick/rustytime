@@ -15,7 +15,10 @@ fn main() {
         println!("RustyTime v{}", VERSION);
         return;
     }
-    let settings = Settings::new().unwrap();
+    let settings = Settings::new().unwrap_or_else(|e| {
+        eprintln!("ERRO: Failed loading config: {}", e);
+        std::process::exit(1);
+    });
     let rtime = rtime::RTime::new(settings);
 
     match cmd {

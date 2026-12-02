@@ -29,12 +29,17 @@ impl Settings {
     pub fn new() -> Result<Self, config::ConfigError> {
         // TODO: make this more robust, handle case where rusty's home not yet exists
         let home = shellexpand::full("~/.config/rustytime").unwrap();
-        let home_glob = format!("{}/config/*", home);
+        // Only *.toml, so editor swap/backup files don't break loading.
+        let home_glob = format!("{}/config/*.toml", home);
         let settings = Config::builder()
             .add_source(find_config(home_glob, home.to_string()))
             .build()?;
 
-        settings.clone().try_deserialize()
+        let mut s: Self = settings.try_deserialize()?;
+        s.rustytime.home = shellexpand::full(&s.rustytime.home)
+            .map_err(|e| config::ConfigError::Message(e.to_string()))?
+            .to_string();
+        Ok(s)
     }
 }
 
