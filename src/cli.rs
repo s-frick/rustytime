@@ -30,7 +30,7 @@ pub enum Commands {
         format: Format,
         #[arg(value_parser = parse_date, short, long)]
         from: Option<NaiveDateTime>,
-        #[arg(value_parser = parse_date, short, long)]
+        #[arg(value_parser = parse_date_end, short, long)]
         to: Option<NaiveDateTime>,
     },
     Version,
@@ -78,14 +78,23 @@ fn parse_tags(arg: &str) -> Result<String, TagParseError> {
         .ok_or(TagParseError::new("Tag must start with '+'"))
 }
 
+fn parse_day(arg: &str) -> Result<NaiveDate, ParseError> {
+    NaiveDate::parse_from_str(arg, "%d.%m.%Y").or(NaiveDate::parse_from_str(arg, "%Y-%m-%d"))
+}
+
+/// Exclusive upper bound: a bare date means "up to and including that day".
+fn parse_date_end(arg: &str) -> Result<NaiveDateTime, ParseError> {
+    match parse_day(arg) {
+        Ok(d) => Ok(d.succ_opt().unwrap_or(d).and_time(NaiveTime::MIN)),
+        Err(_) => parse_date(arg),
+    }
+}
+
 fn parse_date(arg: &str) -> Result<NaiveDateTime, ParseError> {
     let today = Local::now().naive_local().date();
     // TODO: add more formats
     NaiveDateTime::parse_from_str(arg, "%Y-%m-%d %H:%M:%S")
-        .or(NaiveDate::parse_from_str(arg, "%d.%m.%Y")
-            .map(|d| d.and_time(NaiveTime::from_hms(0, 0, 0))))
-        .or(NaiveDate::parse_from_str(arg, "%Y-%m-%d")
-            .map(|d| d.and_time(NaiveTime::from_hms(0, 0, 0))))
+        .or(parse_day(arg).map(|d| d.and_time(NaiveTime::MIN)))
         .or(NaiveDateTime::parse_from_str(arg, "%m-%d %H:%M:%S"))
         .or(NaiveDateTime::parse_from_str(arg, "%m-%d %H:%M:%S"))
         .or(NaiveDateTime::parse_from_str(arg, "%m-%d %H:%M"))

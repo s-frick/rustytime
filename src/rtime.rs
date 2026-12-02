@@ -168,7 +168,8 @@ impl RTime {
         let mut filtered_frames = self
             .frames
             .iter()
-            .filter(|f| from.map_or(true, |t| f.start >= t) && to.map_or(true, |t| f.end <= t))
+            // Overlap: frames partially inside [from, to) are included.
+            .filter(|f| from.map_or(true, |t| f.end > t) && to.map_or(true, |t| f.start < t))
             .collect::<Vec<_>>();
 
         filtered_frames.sort_by(|a, b| a.start.cmp(&b.start));
