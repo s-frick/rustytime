@@ -3,6 +3,7 @@ use std::{fs, io, path::Path};
 use config::{Config, ConfigError, File};
 use serde::{Deserialize, Serialize};
 
+/// Deprecated: only used as the fs store path when `store.path` is unset.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Rustytime {
@@ -18,16 +19,34 @@ impl Default for Rustytime {
     }
 }
 
+/// Which Store adapter to use (`[store]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum StoreConfig {
+    Fs {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+}
+
+impl Default for StoreConfig {
+    fn default() -> Self {
+        StoreConfig::Fs { path: None }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Settings {
+    /// Never written to new configs; still read from old ones.
+    #[serde(skip_serializing)]
     pub rustytime: Rustytime,
+    pub store: StoreConfig,
 }
 
 impl Settings {
     pub fn new() -> Result<Self, ConfigError> {
-        let home = shellexpand::full("~/.config/rustytime")
-            .map_err(|e| ConfigError::Message(e.to_string()))?;
+        let home = expand("~/.config/rustytime")?;
         let dir = format!("{home}/config");
         let path = format!("{dir}/config.toml");
         if !Path::new(&path).exists() {
@@ -39,16 +58,23 @@ impl Settings {
             .add_source(File::from(Path::new(&path)))
             .build()?
             .try_deserialize()?;
-        s.rustytime.home = shellexpand::full(&s.rustytime.home)
-            .map_err(|e| ConfigError::Message(e.to_string()))?
-            .to_string();
+        s.rustytime.home = expand(&s.rustytime.home)?;
+        let StoreConfig::Fs { path: Some(p) } = &mut s.store else { return Ok(s) };
+        *p = expand(p)?;
         Ok(s)
     }
 }
 
+/// Expands `~` and env vars.
+fn expand(s: &str) -> Result<String, ConfigError> {
+    shellexpand::full(s)
+        .map(|x| x.to_string())
+        .map_err(|e| ConfigError::Message(e.to_string()))
+}
+
 fn create_config(dir: &str, path: &str) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let toml = toml::to_string_pretty(&Settings::default()).expect("default settings serialize");
+    let toml = toml::to_string_pretty(&Settings::default()).map_err(io::Error::other)?;
     fs::write(path, toml)
 }
 
@@ -163,6 +189,25 @@ mod tests {
             write_config(home, "[rustytime]\nhome = \"/a\"\n");
             fs::write(config_dir(home).join("zz.toml"), "[rustytime]\nhome = \"/b\"\n").unwrap();
             assert_eq!(Settings::new().unwrap().rustytime.home, "/a");
+        });
+    }
+
+    #[test]
+    fn new_config_has_store_section_not_home() {
+        with_home("new-store", |home| {
+            Settings::new().unwrap();
+            let c = fs::read_to_string(config_dir(home).join("config.toml")).unwrap();
+            assert!(c.contains("[store]") && c.contains("kind = \"fs\""), "{c}");
+            assert!(!c.contains("[rustytime]"), "{c}");
+        });
+    }
+
+    #[test]
+    fn expands_tilde_in_store_path() {
+        with_home("store-tilde", |home| {
+            write_config(home, "[store]\nkind = \"fs\"\npath = \"~/tt\"\n");
+            let s = Settings::new().unwrap();
+            assert_eq!(s.store, StoreConfig::Fs { path: Some(home.join("tt").to_string_lossy().into_owned()) });
         });
     }
 

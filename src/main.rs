@@ -1,17 +1,20 @@
 mod cli;
+mod frame;
 mod rtime;
 mod settings;
+mod store;
 
 use clap::Parser;
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Commands};
 use settings::Settings;
+use store::StoreError;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
     let cmd = Cli::parse().cmd;
-    if let cli::Commands::Log { range, .. } | cli::Commands::Report { range, .. } = &cmd {
+    if let Commands::Log { range, .. } | Commands::Report { range, .. } = &cmd {
         if let (Some(from), Some(to)) = range.bounds() {
             if from > to {
                 eprintln!("--from must not be after --to.");
@@ -19,7 +22,7 @@ fn main() {
             }
         }
     }
-    if let cli::Commands::Version = cmd {
+    if let Commands::Version = cmd {
         println!("RustyTime v{}", VERSION);
         return;
     }
@@ -27,26 +30,35 @@ fn main() {
         eprintln!("ERRO: Failed loading config: {}", e);
         std::process::exit(1);
     });
-    let rtime = rtime::RTime::new(settings);
+    let store = store::open(&settings).unwrap_or_else(|e| {
+        eprintln!("ERRO: {}", e);
+        std::process::exit(1);
+    });
+    let store = store.as_ref();
 
-    match cmd {
-        // TODO: make commands separate structs
-        cli::Commands::Start { at, tags } => rtime.start(cli::Commands::Start { at, tags }),
-        cli::Commands::Stop { at } => {
-            if !rtime.stop(at) {
-                eprintln!("No frame started.");
-                std::process::exit(1);
-            }
-        }
-        cli::Commands::Status => rtime.status(),
-        cli::Commands::Log { format, tags, range } => {
+    let res = match cmd {
+        Commands::Start { at, tags } => rtime::start(store, tags, at),
+        Commands::Stop { at } => rtime::stop(store, at),
+        Commands::Status => rtime::status(store),
+        Commands::Log { format, tags, range } => {
             let (from, to) = range.bounds();
-            rtime.log(format, &tags, from, to)
+            rtime::log(store, format, &tags, from, to)
         }
-        cli::Commands::Report { format, tags, by, range } => {
+        Commands::Report { format, tags, by, range } => {
             let (from, to) = range.bounds();
-            rtime.report(format, &tags, by, from, to)
+            rtime::report(store, format, &tags, by, from, to)
         }
-        cli::Commands::Version => unreachable!(),
+        Commands::Version => unreachable!(),
+    };
+    match res {
+        Ok(()) => {}
+        Err(e @ StoreError::NotRunning) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("ERRO: {}", e);
+            std::process::exit(1);
+        }
     }
 }

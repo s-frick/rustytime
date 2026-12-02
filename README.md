@@ -16,7 +16,7 @@ A constantly changing list of things that work or should work in future.
 - [x] Stop a frame
   - [x] with stop time, `--at "15:04"`
 - [ ] configuration
-  - [x] rustytime home, where the data is stored
+  - [x] store, where the data is stored (`[store]`, see Configuration)
   - [ ] tag confirmation
   - [ ] stop on start
   - [ ] allow start/stop times in future
@@ -36,6 +36,18 @@ A constantly changing list of things that work or should work in future.
 ```shell
 cargo install rustytime
 ```
+
+## Configuration
+
+The config lives in `~/.config/rustytime/config/config.toml` and is created on first run. The `[store]` section selects where frames are stored:
+
+```toml
+[store]
+kind = "fs"            # JSON files under <path>/data (the only adapter so far)
+path = "~/timetracking" # optional, default ~/.config/rustytime; ~ and $VARS are expanded
+```
+
+`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `remote` (client of an `rt server`), `postgres`, `sqlite`, `git`.
 
 ## Usage
 
