@@ -97,6 +97,39 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .danger{color:#FF7A6B}
 #e-err:empty{display:none}
 #e-err{color:#FF7A6B}
+.titlebar{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+.seg.mode{display:flex}
+.seg.mode button{padding:0 14px}
+.stepper{display:flex;align-items:center;gap:8px}
+.stepper .opt{flex:none;min-width:48px}
+.stepper div{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:15px}
+.stepper span{font-size:12px}
+.hours{position:relative;height:16px;font:11px/16px var(--mono);color:var(--muted)}
+.hours span{position:absolute;transform:translateX(-50%)}
+.tlrow{display:block;width:100%;padding:0;background:none;border:0;text-align:left}
+.tlrow .group span:last-child,.tlrow.now .group span{color:var(--text)}
+.band{display:block;position:relative;height:40px;border-radius:6px;background:var(--surface);overflow:hidden;font:11px/14px var(--mono);white-space:nowrap}
+.blk,.gap{position:absolute;display:flex;overflow:hidden}
+.blk{flex-direction:column;justify-content:center;min-width:3px;min-height:3px;border:0 solid var(--surface);border-radius:4px;background:var(--accent);color:var(--on-accent)}
+.blk span,.blk small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.blk b{flex:none}
+.gap{align-items:center;justify-content:center;background:repeating-linear-gradient(135deg,rgba(168,159,150,.22) 0 3px,transparent 3px 7px);font-size:10px;color:var(--muted)}
+.band .blk,.band .gap{top:0;bottom:0}
+.band .blk{border-right-width:1px}
+.band .blk:not(:empty){padding:0 4px}
+.band .gap{writing-mode:vertical-rl}
+.day{position:relative;font-family:var(--mono)}
+.day>span{position:absolute;left:0;font-size:11px;line-height:16px;color:var(--muted)}
+.daycol{position:absolute;left:48px;right:0;top:8px;border-bottom:1px solid var(--hair);background:repeating-linear-gradient(to bottom,var(--hair) 0 1px,transparent 1px 40px)}
+.daycol .blk,.daycol .gap{left:0;right:0}
+.daycol .blk{flex-direction:row;justify-content:space-between;align-items:flex-start;gap:12px;padding:8px 12px;border-color:var(--bg);border-bottom-width:1px;border-radius:8px;font-size:14px;text-align:left}
+.daycol .blk>span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.daycol .blk small{font-size:13px}
+.daycol .blk.tight{align-items:center;padding:0 12px;font-size:12px}
+.daycol .blk.tight>span{flex-direction:row;gap:8px}
+.daycol .blk.tight small{font-size:12px}
+.daycol .blk:empty{padding:0}
+.daycol .gap{justify-content:flex-end;padding:0 12px;border-radius:6px;font-size:11px}
 </style>
 </head>
 <body>
@@ -142,7 +175,19 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 </section>
 
 <section class="view" id="v-data" hidden>
+<div class="titlebar">
 <h1 id="data-title">Log</h1>
+<div class="seg mode" id="mode" role="group" aria-label="Ansicht" hidden>
+<button type="button" data-m="list">Liste</button>
+<button type="button" data-m="timeline">Timeline</button>
+</div>
+</div>
+<div class="stepper" id="stepper" hidden>
+<button type="button" class="opt" data-d="-1" aria-label="Vorheriger Tag"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+<div><b id="day-name"></b><span class="mono muted" id="day-total"></span></div>
+<button type="button" class="opt" data-d="1" aria-label="Nächster Tag"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+<button type="button" class="opt" data-d="0">Heute</button>
+</div>
 <div class="scroller" id="shortcuts">
 <button type="button" class="pill" data-s="today">Heute</button>
 <button type="button" class="pill" data-s="yesterday">Gestern</button>
@@ -151,7 +196,7 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 <button type="button" class="pill" data-s="month">Monat</button>
 <button type="button" class="pill" data-s="last-month">Letzter Monat</button>
 </div>
-<div class="two">
+<div class="two" id="dates">
 <label class="date">Von<input type="date" id="from"></label>
 <label class="date">Bis<input type="date" id="to"></label>
 </div>
@@ -372,9 +417,16 @@ setInterval(tick, 1000);
 // ---- Log & Report (one shared filter) ----
 const F = { short: 'week', from: '', to: '', tags: '', by: '' };
 let view = 'tracker', data = [];
+/// Log only: 'list' or 'timeline'; `tlDay` (YYYY-MM-DD) is the day the timeline's day view shows, '' = overview.
+let logMode = 'list', tlDay = '';
 
 /// `[from, to)` like the CLI: ISO weeks Mon–Sun, calendar months; a bare "Bis" day is inclusive.
 function bounds() {
+  if (view === 'log' && tlDay) {
+    const d = new Date(tlDay + 'T00:00:00'), e = new Date(d);
+    e.setDate(e.getDate() + 1);
+    return [iso(d), iso(e)];
+  }
   if (!F.short) {
     let to = '';
     if (F.to) {
@@ -416,6 +468,15 @@ async function loadData() {
 function renderFilter() {
   $('#data-title').textContent = view === 'log' ? 'Log' : 'Report';
   $('#by').hidden = $('#sum').hidden = view !== 'report';
+  const day = view === 'log' && !!tlDay;
+  $('#mode').hidden = view !== 'log';
+  for (const b of $('#mode').children) b.setAttribute('aria-pressed', String(b.dataset.m === logMode));
+  $('#shortcuts').hidden = $('#dates').hidden = day;
+  $('#stepper').hidden = !day;
+  if (day) {
+    $('#day-name').textContent = dayName(tlDay);
+    $('#day-total').textContent = ' ';
+  }
   for (const b of $('#shortcuts').children) b.setAttribute('aria-pressed', String(b.dataset.s === F.short));
   for (const b of $('#by').children) b.setAttribute('aria-pressed', String(b.dataset.by === F.by));
   $('#from').value = F.from;
@@ -428,17 +489,25 @@ const empty = () => h('p', { class: 'muted' }, 'Keine Frames im Zeitraum.');
 const group = (name, total) => h('div', { class: 'group' }, h('span', {}, name), h('span', {}, total));
 const mins = f => Math.floor((new Date(f.end) - new Date(f.start)) / 60000);
 
-function renderLog() {
+const total = fs => hm(fs.reduce((a, f) => a + mins(f), 0));
+const dayName = k => new Date(k + 'T00:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/// Frames per day, newest first. A frame belongs to the day it starts on, also when it ends after midnight.
+function byDay() {
   const days = new Map();
   for (const f of data.slice().sort((a, b) => b.start.localeCompare(a.start))) {
     const k = f.start.slice(0, 10);
     if (!days.has(k)) days.set(k, []);
     days.get(k).push(f);
   }
+  return days;
+}
+
+function renderLog() {
+  if (logMode === 'timeline') return tlDay ? renderDay() : renderWeek();
   const out = [];
-  for (const [k, fs] of days) {
-    const name = new Date(k + 'T00:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
-    out.push(group(name, hm(fs.reduce((a, f) => a + mins(f), 0))));
+  for (const [k, fs] of byDay()) {
+    out.push(group(dayName(k), total(fs)));
     for (const f of fs) {
       out.push(h('button', { type: 'button', class: 'row', title: 'Bearbeiten', onclick: () => openEdit(f) },
         h('span', {}, h('span', {}, `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`), h('small', {}, f.tags.join(' '))),
@@ -446,6 +515,109 @@ function renderLog() {
     }
   }
   $('#out').replaceChildren(...(out.length ? out : [empty()]));
+}
+
+// ---- Timeline ----
+// tl-pure: the timeline's math, no DOM. `make check-web` runs tlCheck() in node.
+const tod = t => +t.slice(11, 13) * 60 + +t.slice(14, 16);
+/// [start, end] of a frame in minutes of its start day; an end after midnight is cut at 24:00.
+const span = f => [tod(f.start), f.end.slice(0, 10) === f.start.slice(0, 10) ? tod(f.end) : 1440];
+/// The hour axis [lo, hi] in minutes: 08–18, widened to full hours until every span fits.
+const axis = spans => [
+  Math.min(480, ...spans.map(s => Math.floor(s[0] / 60) * 60)),
+  Math.max(1080, ...spans.map(s => Math.ceil(s[1] / 60) * 60)),
+];
+/// The gaps between the spans of one day. Overlapping spans leave none; before the first and after the last is no gap.
+function gaps(spans) {
+  const out = [];
+  let end = -1;
+  for (const [s, e] of spans.slice().sort((a, b) => a[0] - b[0])) {
+    if (end >= 0 && s > end) out.push([end, s]);
+    end = Math.max(end, e);
+  }
+  return out;
+}
+/// Where [a, b] sits on the axis, in percent: [offset, size].
+const place = (ax, a, b) => [a - ax[0], b - a].map(x => (100 * x) / (ax[1] - ax[0]));
+function tlCheck() {
+  const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
+  const f = (start, end) => ({ start: '2026-12-02T' + start, end: end.length > 8 ? end : '2026-12-02T' + end });
+  eq(span(f('09:00:00', '12:10:30')), [540, 730]);
+  eq(span(f('22:30:00', '2026-12-03T01:00:00')), [1350, 1440]);
+  eq(axis([]), [480, 1080]);
+  eq(axis([[540, 730]]), [480, 1080]);
+  eq(axis([[415, 500], [1000, 1350]]), [360, 1380]);
+  eq(axis([[1350, 1440]]), [480, 1440]);
+  eq(gaps([[780, 875], [540, 730], [900, 1065]]), [[730, 780], [875, 900]]);
+  eq(gaps([[540, 720], [600, 660], [720, 780]]), []); // overlapping, nested and touching
+  eq(gaps([[540, 600]]), []);
+  eq(place([480, 1080], 540, 690), [10, 25]);
+}
+// tl-end
+
+const gapText = m => (m < 60 ? `${m}m` : hm(m));
+/// Puts a frame block or gap on the axis: across a day's band (`x`) or down the day view's column.
+function put(el, ax, a, b, x) {
+  const [at, size] = place(ax, a, b);
+  el.style[x ? 'left' : 'top'] = at + '%';
+  el.style[x ? 'width' : 'height'] = size + '%';
+  return el;
+}
+
+/// Overview: one band per day of the range on a shared hour axis. A tap on a day opens its day view.
+function renderWeek() {
+  const days = byDay(), keys = [...days.keys()].sort(), [from, to] = bounds();
+  const until = to && new Date(to);
+  if (until) until.setDate(until.getDate() - 1);
+  // The API returns frames that overlap the range: one from the evening before starts a day earlier.
+  let first = [from.slice(0, 10), keys[0]].filter(Boolean).sort()[0];
+  const last = [until && ymd(until), keys[keys.length - 1]].filter(Boolean).sort().pop() || first;
+  first = first || last;
+  if (!first) return $('#out').replaceChildren(empty());
+  const ax = axis(data.map(span)), len = ax[1] - ax[0], now = ymd(new Date());
+  const hours = h('div', { class: 'hours', 'aria-hidden': 'true' });
+  for (let m = ax[0]; m <= ax[1]; m += len > 720 ? 240 : 120) {
+    const s = h('span', {}, pad(m / 60));
+    s.style.left = place(ax, m, m)[0] + '%';
+    hours.append(s);
+  }
+  const out = [hours];
+  // ponytail: one row per day, also for an open range over years; cap or page it if that gets slow.
+  for (const d = new Date(first + 'T00:00:00'); ymd(d) <= last; d.setDate(d.getDate() + 1)) {
+    const k = ymd(d), fs = days.get(k) || [], band = h('span', { class: 'band' });
+    for (const [a, b] of gaps(fs.map(span))) band.append(put(h('span', { class: 'gap' }, ...((b - a) / len < 0.03 ? [] : [gapText(b - a)])), ax, a, b, true));
+    for (const f of fs) {
+      const [a, b] = span(f), tags = f.tags.join(' ');
+      band.append(put(h('span', { class: 'blk', title: `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)} ${tags}` },
+        ...((b - a) / len < 0.06 ? [] : [h('span', {}, tags), h('b', {}, hm(mins(f)))])), ax, a, b, true));
+    }
+    out.push(h('button', { type: 'button', class: 'tlrow' + (k === now ? ' now' : ''), onclick: () => { tlDay = k; run(loadData); } },
+      group(dayName(k), fs.length ? total(fs) : '–'), band));
+  }
+  $('#out').replaceChildren(...out);
+}
+
+/// Day view: the frames of `tlDay` down an hour axis, 40px per hour. A tap on a frame edits it.
+function renderDay() {
+  const fs = data.filter(f => f.start.slice(0, 10) === tlDay), spans = fs.map(span), ax = axis(spans), px = ((ax[1] - ax[0]) / 60) * 40;
+  $('#day-total').textContent = total(fs);
+  const col = h('div', { class: 'daycol' }), day = h('div', { class: 'day' }, col);
+  col.style.height = px + 'px';
+  day.style.height = px + 16 + 'px';
+  for (let m = ax[0]; m <= ax[1]; m += 60) {
+    const s = h('span', { 'aria-hidden': 'true' }, pad(m / 60) + ':00');
+    s.style.top = ((m - ax[0]) / 60) * 40 + 'px';
+    day.append(s);
+  }
+  for (const [a, b] of gaps(spans)) col.append(put(h('div', { class: 'gap' }, ...(b - a < 21 ? [] : [gapText(b - a)])), ax, a, b));
+  // ponytail: overlapping frames lie on top of each other; lay them out in columns if that ever matters.
+  fs.forEach((f, i) => {
+    const [a, b] = spans[i], time = `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`, tags = f.tags.join(' '), dur = hm(mins(f));
+    // Below 54px (81 min) the two lines do not fit, below 16px (24 min) no text does.
+    col.append(put(h('button', { type: 'button', class: 'blk' + (b - a < 81 ? ' tight' : ''), title: 'Bearbeiten', 'aria-label': `${time} ${tags} ${dur}`, onclick: () => openEdit(f) },
+      ...(b - a < 24 ? [] : [h('span', {}, h('b', {}, time), h('small', {}, tags)), h('b', {}, dur)])), ax, a, b));
+  });
+  $('#out').replaceChildren(day);
 }
 
 // ---- Edit or delete a log entry ----
@@ -538,6 +710,20 @@ $('#shortcuts').addEventListener('click', e => {
 for (const id of ['from', 'to']) {
   $('#' + id).addEventListener('change', e => { F[id] = e.target.value; F.short = ''; run(loadData); });
 }
+$('#mode').addEventListener('click', e => {
+  if (!e.target.dataset.m) return;
+  logMode = e.target.dataset.m;
+  tlDay = '';
+  run(loadData);
+});
+$('#stepper').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = +b.dataset.d ? new Date(tlDay + 'T00:00:00') : new Date();
+  d.setDate(d.getDate() + +b.dataset.d);
+  tlDay = ymd(d);
+  run(loadData);
+});
 $('#filter').addEventListener('change', e => { F.tags = e.target.value; run(loadData); });
 $('#by').addEventListener('click', e => {
   if (e.target.dataset.by === undefined) return;
