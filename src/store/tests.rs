@@ -1,8 +1,10 @@
 //! Contract tests every Store adapter must pass, plus fs-specific and config tests.
 
-use super::{fs::FsStore, memory::MemoryStore, open, remote::RemoteStore, Query, Store, StoreError};
-use crate::server::spawn;
+use super::{
+    fs::FsStore, memory::MemoryStore, open, remote::RemoteStore, Query, Store, StoreError,
+};
 use crate::frame::{Frame, Running};
+use crate::server::spawn;
 use crate::settings::Settings;
 use chrono::NaiveDateTime;
 use std::path::PathBuf;
@@ -46,7 +48,10 @@ macro_rules! contract {
             #[test]
             fn start_then_running() {
                 let s = store();
-                assert_eq!(s.start(tags(&["a", "b"]), t("2026-11-30 08:00")).unwrap(), None);
+                assert_eq!(
+                    s.start(tags(&["a", "b"]), t("2026-11-30 08:00")).unwrap(),
+                    None
+                );
                 let r = s.running().unwrap().unwrap();
                 assert_eq!(r.start, t("2026-11-30 08:00"));
                 assert_eq!(r.tags, tags(&["a", "b"]));
@@ -57,7 +62,10 @@ macro_rules! contract {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
                 let f = s.stop(t("2026-11-30 09:30")).unwrap();
-                assert_eq!(f, Frame::new(t("2026-11-30 08:00"), t("2026-11-30 09:30"), tags(&["a"])));
+                assert_eq!(
+                    f,
+                    Frame::new(t("2026-11-30 08:00"), t("2026-11-30 09:30"), tags(&["a"]))
+                );
                 assert_eq!(s.running().unwrap(), None);
                 assert_eq!(s.frames(&Query::default()).unwrap(), vec![f]);
             }
@@ -66,7 +74,10 @@ macro_rules! contract {
             fn start_while_running_auto_stops_at_same_time() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
-                let closed = s.start(tags(&["b"]), t("2026-11-30 10:00")).unwrap().unwrap();
+                let closed = s
+                    .start(tags(&["b"]), t("2026-11-30 10:00"))
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(closed.end, t("2026-11-30 10:00"));
                 assert_eq!(closed.tags, tags(&["a"]));
                 let r = s.running().unwrap().unwrap();
@@ -87,7 +98,10 @@ macro_rules! contract {
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
                 assert_eq!(
                     s.stop(t("2026-11-30 07:00")),
-                    Err(StoreError::StopBeforeStart { start: t("2026-11-30 08:00"), end: t("2026-11-30 07:00") })
+                    Err(StoreError::StopBeforeStart {
+                        start: t("2026-11-30 08:00"),
+                        end: t("2026-11-30 07:00")
+                    })
                 );
                 assert_eq!(s.running().unwrap().unwrap().start, t("2026-11-30 08:00"));
                 assert_eq!(s.frames(&Query::default()).unwrap(), vec![]);
@@ -109,7 +123,10 @@ macro_rules! contract {
             fn zero_length_frame_is_allowed() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
-                assert_eq!(s.stop(t("2026-11-30 08:00")).unwrap().end, t("2026-11-30 08:00"));
+                assert_eq!(
+                    s.stop(t("2026-11-30 08:00")).unwrap().end,
+                    t("2026-11-30 08:00")
+                );
             }
 
             /// a 08-09, b 10-11, a+b 12-13 — stored out of order.
@@ -127,7 +144,11 @@ macro_rules! contract {
             }
 
             fn starts(s: &dyn Store, q: Query) -> Vec<String> {
-                s.frames(&q).unwrap().iter().map(|f| f.start.format("%H").to_string()).collect()
+                s.frames(&q)
+                    .unwrap()
+                    .iter()
+                    .map(|f| f.start.format("%H").to_string())
+                    .collect()
             }
 
             #[test]
@@ -144,9 +165,15 @@ macro_rules! contract {
                     tags: vec![],
                 };
                 // Partially overlapping frames are included whole.
-                assert_eq!(starts(&*s, q(Some("2026-11-30 08:30"), Some("2026-11-30 10:30"))), ["08", "10"]);
+                assert_eq!(
+                    starts(&*s, q(Some("2026-11-30 08:30"), Some("2026-11-30 10:30"))),
+                    ["08", "10"]
+                );
                 // Touching ends are excluded: [from, to) overlap is strict.
-                assert_eq!(starts(&*s, q(Some("2026-11-30 09:00"), Some("2026-11-30 10:00"))), Vec::<String>::new());
+                assert_eq!(
+                    starts(&*s, q(Some("2026-11-30 09:00"), Some("2026-11-30 10:00"))),
+                    Vec::<String>::new()
+                );
                 assert_eq!(starts(&*s, q(Some("2026-11-30 11:00"), None)), ["12"]);
                 assert_eq!(starts(&*s, q(None, Some("2026-11-30 10:00"))), ["08"]);
             }
@@ -154,7 +181,10 @@ macro_rules! contract {
             #[test]
             fn frames_filter_by_tags_with_and() {
                 let s = seeded();
-                let q = |tg: &[&str]| Query { tags: tags(tg), ..Query::default() };
+                let q = |tg: &[&str]| Query {
+                    tags: tags(tg),
+                    ..Query::default()
+                };
                 assert_eq!(starts(&*s, q(&["a"])), ["08", "12"]);
                 assert_eq!(starts(&*s, q(&["a", "b"])), ["12"]);
                 assert_eq!(starts(&*s, q(&["nope"])), Vec::<String>::new());
@@ -176,7 +206,12 @@ contract!(remote, || Box::new(remote_store("secret")));
 
 /// Fresh server (own MemoryStore, token "secret") and a client sending `token`.
 fn remote_store(token: &str) -> RemoteStore {
-    let addr = spawn(Box::new(MemoryStore::default()), "127.0.0.1:0", Some("secret".into())).unwrap();
+    let addr = spawn(
+        Box::new(MemoryStore::default()),
+        "127.0.0.1:0",
+        Some("secret".into()),
+    )
+    .unwrap();
     RemoteStore::new(&format!("http://{addr}"), Some(token.into()))
 }
 
@@ -187,14 +222,22 @@ mod remote_only {
 
     #[test]
     fn wrong_token_is_unauthorized() {
-        let msg = remote_store("wrong").running().unwrap_err().to_string().to_lowercase();
+        let msg = remote_store("wrong")
+            .running()
+            .unwrap_err()
+            .to_string()
+            .to_lowercase();
         assert!(msg.contains("unauthorized") || msg.contains("401"), "{msg}");
     }
 
     #[test]
     fn unreachable_server_is_backend_error() {
         // Bind and drop: nobody listens on that port anymore.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
         let s = RemoteStore::new(&format!("http://127.0.0.1:{port}"), None);
         let r = s.running();
         assert!(matches!(r, Err(StoreError::Backend(_))), "{r:?}");
@@ -221,12 +264,22 @@ mod fs_only {
     #[test]
     fn reads_existing_files_unchanged() {
         let d = temp_dir("legacy");
-        seed(&d, Some(LEGACY_FRAMES), Some(r#"{"tags":["x"],"start":"2026-11-30T10:00:00"}"#));
+        seed(
+            &d,
+            Some(LEGACY_FRAMES),
+            Some(r#"{"tags":["x"],"start":"2026-11-30T10:00:00"}"#),
+        );
         let s = FsStore::new(&d);
         let f = &s.frames(&Query::default()).unwrap()[0];
         assert_eq!(f.id, "abc");
         assert_eq!(f.tags, tags(&["kunde", "dev"]));
-        assert_eq!(s.running().unwrap(), Some(Running { tags: tags(&["x"]), start: t("2026-11-30 10:00") }));
+        assert_eq!(
+            s.running().unwrap(),
+            Some(Running {
+                tags: tags(&["x"]),
+                start: t("2026-11-30 10:00")
+            })
+        );
     }
 
     #[test]
@@ -236,7 +289,10 @@ mod fs_only {
         s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
         let state: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(d.join("data/state")).unwrap()).unwrap();
-        assert_eq!(state, serde_json::json!({"tags": ["a"], "start": "2026-11-30T08:00:00"}));
+        assert_eq!(
+            state,
+            serde_json::json!({"tags": ["a"], "start": "2026-11-30T08:00:00"})
+        );
 
         let f = s.stop(t("2026-11-30 09:00")).unwrap();
         assert!(!d.join("data/state").exists());
@@ -255,7 +311,12 @@ mod fs_only {
         let s = FsStore::new(&d);
         s.start(tags(&["a"]), t("2026-11-30 10:00")).unwrap();
         s.stop(t("2026-11-30 11:00")).unwrap();
-        let ids: Vec<_> = s.frames(&Query::default()).unwrap().into_iter().map(|f| f.id).collect();
+        let ids: Vec<_> = s
+            .frames(&Query::default())
+            .unwrap()
+            .into_iter()
+            .map(|f| f.id)
+            .collect();
         assert_eq!(ids.len(), 2);
         assert_eq!(ids[0], "abc");
     }
@@ -265,7 +326,9 @@ mod fs_only {
         let d = temp_dir("corrupt-frames");
         seed(&d, Some("not json"), None);
         match FsStore::new(&d).frames(&Query::default()) {
-            Err(StoreError::Corrupt { what, .. }) => assert!(what.ends_with("data/frames"), "{what}"),
+            Err(StoreError::Corrupt { what, .. }) => {
+                assert!(what.ends_with("data/frames"), "{what}")
+            }
             r => panic!("expected Corrupt, got {r:?}"),
         }
     }
@@ -274,23 +337,40 @@ mod fs_only {
     fn corrupt_state_is_an_error() {
         let d = temp_dir("corrupt-state");
         seed(&d, None, Some("{"));
-        assert!(matches!(FsStore::new(&d).running(), Err(StoreError::Corrupt { .. })));
+        assert!(matches!(
+            FsStore::new(&d).running(),
+            Err(StoreError::Corrupt { .. })
+        ));
     }
 
     #[test]
     fn corrupt_frames_is_never_overwritten() {
         let d = temp_dir("corrupt-keep");
-        seed(&d, Some("not json"), Some(r#"{"tags":["x"],"start":"2026-11-30T10:00:00"}"#));
+        seed(
+            &d,
+            Some("not json"),
+            Some(r#"{"tags":["x"],"start":"2026-11-30T10:00:00"}"#),
+        );
         let s = FsStore::new(&d);
         assert!(s.stop(t("2026-11-30 11:00")).is_err());
-        assert_eq!(std::fs::read_to_string(d.join("data/frames")).unwrap(), "not json");
-        assert!(d.join("data/state").exists(), "state must survive a failed stop");
+        assert_eq!(
+            std::fs::read_to_string(d.join("data/frames")).unwrap(),
+            "not json"
+        );
+        assert!(
+            d.join("data/state").exists(),
+            "state must survive a failed stop"
+        );
     }
 
     /// Crash after the frame was written but before state was replaced/removed.
     fn crashed(name: &str) -> (PathBuf, FsStore) {
         let d = temp_dir(name);
-        seed(&d, Some(LEGACY_FRAMES), Some(r#"{"tags":["kunde","dev"],"start":"2026-11-30T08:00:00"}"#));
+        seed(
+            &d,
+            Some(LEGACY_FRAMES),
+            Some(r#"{"tags":["kunde","dev"],"start":"2026-11-30T08:00:00"}"#),
+        );
         let s = FsStore::new(&d);
         (d, s)
     }
@@ -320,7 +400,11 @@ mod fs_only {
     #[test]
     fn running_with_same_start_but_other_tags_is_not_stale() {
         let d = temp_dir("not-stale");
-        seed(&d, Some(LEGACY_FRAMES), Some(r#"{"tags":["other"],"start":"2026-11-30T08:00:00"}"#));
+        seed(
+            &d,
+            Some(LEGACY_FRAMES),
+            Some(r#"{"tags":["other"],"start":"2026-11-30T08:00:00"}"#),
+        );
         assert!(FsStore::new(&d).running().unwrap().is_some());
     }
 }
@@ -344,7 +428,10 @@ mod config {
     #[test]
     fn store_section_selects_fs_with_path() {
         let d = temp_dir("cfg-path");
-        let s = settings(&format!("[store]\nkind = \"fs\"\npath = {:?}\n", d.to_str().unwrap()));
+        let s = settings(&format!(
+            "[store]\nkind = \"fs\"\npath = {:?}\n",
+            d.to_str().unwrap()
+        ));
         run_one_frame(&s);
         assert!(d.join("data/frames").is_file());
     }
@@ -373,7 +460,10 @@ mod config {
     #[test]
     fn fs_without_path_uses_legacy_home() {
         let d = temp_dir("cfg-nopath");
-        let s = settings(&format!("[rustytime]\nhome = {:?}\n[store]\nkind = \"fs\"\n", d.to_str().unwrap()));
+        let s = settings(&format!(
+            "[rustytime]\nhome = {:?}\n[store]\nkind = \"fs\"\n",
+            d.to_str().unwrap()
+        ));
         run_one_frame(&s);
         assert!(d.join("data/frames").is_file());
     }
@@ -392,10 +482,25 @@ mod config {
     fn remote_parses_with_optional_token() {
         use crate::settings::StoreConfig;
         let s = settings("[store]\nkind = \"remote\"\nurl = \"http://h:1\"\ntoken = \"x\"\n");
-        assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: Some("x".into()) });
+        assert_eq!(
+            s.store,
+            StoreConfig::Remote {
+                url: "http://h:1".into(),
+                token: Some("x".into())
+            }
+        );
         let s = settings("[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n");
-        assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: None });
-        assert!(toml::from_str::<Settings>("[store]\nkind = \"remote\"\n").is_err(), "url is required");
+        assert_eq!(
+            s.store,
+            StoreConfig::Remote {
+                url: "http://h:1".into(),
+                token: None
+            }
+        );
+        assert!(
+            toml::from_str::<Settings>("[store]\nkind = \"remote\"\n").is_err(),
+            "url is required"
+        );
     }
 
     #[test]
@@ -404,14 +509,27 @@ mod config {
         assert_eq!(s.server.bind, "127.0.0.1:7878");
         assert_eq!(s.server.token, None);
         let s = settings("[server]\ntoken = \"x\"\n");
-        assert_eq!((s.server.bind.as_str(), s.server.token.as_deref()), ("127.0.0.1:7878", Some("x")));
+        assert_eq!(
+            (s.server.bind.as_str(), s.server.token.as_deref()),
+            ("127.0.0.1:7878", Some("x"))
+        );
     }
 
     #[test]
     fn remote_config_opens_working_store() {
-        let addr = spawn(Box::new(MemoryStore::default()), "127.0.0.1:0", Some("secret".into())).unwrap();
-        let s = settings(&format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"secret\"\n"));
+        let addr = spawn(
+            Box::new(MemoryStore::default()),
+            "127.0.0.1:0",
+            Some("secret".into()),
+        )
+        .unwrap();
+        let s = settings(&format!(
+            "[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"secret\"\n"
+        ));
         run_one_frame(&s);
-        assert_eq!(open(&s).unwrap().frames(&Query::default()).unwrap().len(), 1);
+        assert_eq!(
+            open(&s).unwrap().frames(&Query::default()).unwrap().len(),
+            1
+        );
     }
 }

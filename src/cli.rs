@@ -95,7 +95,10 @@ impl Range {
         match shortcuts.iter().find(|s| s.0) {
             Some(&(_, d, by)) => {
                 let (_, start, next) = period(d, by);
-                (Some(start.and_time(NaiveTime::MIN)), Some(next.and_time(NaiveTime::MIN)))
+                (
+                    Some(start.and_time(NaiveTime::MIN)),
+                    Some(next.and_time(NaiveTime::MIN)),
+                )
             }
             None => (self.from, self.to),
         }
@@ -116,7 +119,11 @@ pub fn period(d: NaiveDate, by: By) -> (String, NaiveDate, NaiveDate) {
         By::Week => {
             let w = d.iso_week();
             let mon = d - Days::new(d.weekday().num_days_from_monday() as u64);
-            (format!("{}-W{:02}", w.year(), w.week()), mon, mon + Days::new(7))
+            (
+                format!("{}-W{:02}", w.year(), w.week()),
+                mon,
+                mon + Days::new(7),
+            )
         }
         By::Month => {
             let first = d.with_day(1).unwrap();
@@ -192,7 +199,10 @@ fn parse_date(arg: &str) -> Result<NaiveDateTime, ParseError> {
     NaiveDateTime::parse_from_str(arg, "%Y-%m-%d %H:%M:%S")
         .or(parse_day(arg).map(|d| d.and_time(NaiveTime::MIN)))
         // chrono can't parse a datetime without a year, so assume the current one.
-        .or(NaiveDateTime::parse_from_str(&this_year, "%Y-%m-%d %H:%M:%S"))
+        .or(NaiveDateTime::parse_from_str(
+            &this_year,
+            "%Y-%m-%d %H:%M:%S",
+        ))
         .or(NaiveDateTime::parse_from_str(&this_year, "%Y-%m-%d %H:%M"))
         .or(NaiveTime::parse_from_str(arg, "%H:%M:%S").map(|t| today.and_time(t)))
         .or(NaiveTime::parse_from_str(arg, "%H:%M").map(|t| today.and_time(t)))
@@ -206,28 +216,43 @@ mod tests {
     fn parses_all_date_formats() {
         let y = Local::now().year();
         let dt = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
-        let ok = |arg: &str, want: NaiveDateTime| assert_eq!(parse_date(arg).unwrap(), want, "{arg}");
+        let ok =
+            |arg: &str, want: NaiveDateTime| assert_eq!(parse_date(arg).unwrap(), want, "{arg}");
         ok("2026-11-30 17:30:15", dt("2026-11-30 17:30:15"));
         ok("30.11.2026", dt("2026-11-30 00:00:00"));
         ok("2026-11-30", dt("2026-11-30 00:00:00"));
         ok("11-30 17:30:15", dt(&format!("{y}-11-30 17:30:15")));
         ok("11-30 17:30", dt(&format!("{y}-11-30 17:30:00")));
         assert!(parse_date("j").is_err());
-        assert_eq!(parse_date_end("2026-11-30").unwrap(), dt("2026-12-01 00:00:00"));
-        assert_eq!(parse_date_end("2026-11-30 12:00:00").unwrap(), dt("2026-11-30 12:00:00"));
+        assert_eq!(
+            parse_date_end("2026-11-30").unwrap(),
+            dt("2026-12-01 00:00:00")
+        );
+        assert_eq!(
+            parse_date_end("2026-11-30 12:00:00").unwrap(),
+            dt("2026-11-30 12:00:00")
+        );
     }
 
     #[test]
     fn parses_time_only_as_today() {
         let today = Local::now().date_naive();
-        assert_eq!(parse_date("17:30").unwrap(), today.and_hms_opt(17, 30, 0).unwrap());
-        assert_eq!(parse_date("17:30:15").unwrap(), today.and_hms_opt(17, 30, 15).unwrap());
+        assert_eq!(
+            parse_date("17:30").unwrap(),
+            today.and_hms_opt(17, 30, 0).unwrap()
+        );
+        assert_eq!(
+            parse_date("17:30:15").unwrap(),
+            today.and_hms_opt(17, 30, 15).unwrap()
+        );
     }
 
     #[test]
     fn parses_month_day_without_time_as_current_year() {
         let y = Local::now().year();
-        let want = NaiveDate::from_ymd_opt(y, 11, 30).unwrap().and_time(NaiveTime::MIN);
+        let want = NaiveDate::from_ymd_opt(y, 11, 30)
+            .unwrap()
+            .and_time(NaiveTime::MIN);
         assert_eq!(parse_date("11-30").unwrap(), want);
     }
 
@@ -266,9 +291,18 @@ mod tests {
     #[test]
     fn end_date_rolls_over_month_and_year() {
         let dt = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
-        assert_eq!(parse_date_end("30.11.2026").unwrap(), dt("2026-12-01 00:00:00"));
-        assert_eq!(parse_date_end("31.12.2026").unwrap(), dt("2027-01-01 00:00:00"));
-        assert_eq!(parse_date_end("2026-12-31").unwrap(), dt("2027-01-01 00:00:00"));
+        assert_eq!(
+            parse_date_end("30.11.2026").unwrap(),
+            dt("2026-12-01 00:00:00")
+        );
+        assert_eq!(
+            parse_date_end("31.12.2026").unwrap(),
+            dt("2027-01-01 00:00:00")
+        );
+        assert_eq!(
+            parse_date_end("2026-12-31").unwrap(),
+            dt("2027-01-01 00:00:00")
+        );
     }
 
     #[test]
@@ -276,18 +310,31 @@ mod tests {
         let y = Local::now().year();
         let today = Local::now().date_naive();
         let at = |d: NaiveDate| d.and_hms_opt(17, 30, 0).unwrap();
-        assert_eq!(parse_date_end("11-30 17:30").unwrap(), at(NaiveDate::from_ymd_opt(y, 11, 30).unwrap()));
+        assert_eq!(
+            parse_date_end("11-30 17:30").unwrap(),
+            at(NaiveDate::from_ymd_opt(y, 11, 30).unwrap())
+        );
         assert_eq!(parse_date_end("17:30").unwrap(), at(today));
     }
 
     #[test]
     fn rejects_invalid_dates_and_times() {
         for arg in [
-            "31.02.2026", "00.01.2026", "2026-13-01", "2026-02-30",
-            "25:00", "12:60", "12:00:61", "2026-11-30 24:00:00", "",
+            "31.02.2026",
+            "00.01.2026",
+            "2026-13-01",
+            "2026-02-30",
+            "25:00",
+            "12:60",
+            "12:00:61",
+            "2026-11-30 24:00:00",
+            "",
         ] {
             assert!(parse_date(arg).is_err(), "{arg:?} should be rejected");
-            assert!(parse_date_end(arg).is_err(), "{arg:?} should be rejected as end");
+            assert!(
+                parse_date_end(arg).is_err(),
+                "{arg:?} should be rejected as end"
+            );
         }
     }
 
@@ -302,7 +349,10 @@ mod tests {
     fn log_format_defaults_to_json() {
         assert_eq!(log_format(&["log"]), Format::Json);
         assert_eq!(log_format(&["log", "--format"]), Format::Json);
-        assert_eq!(log_format(&["log", "--format", "-f", "2026-11-30"]), Format::Json);
+        assert_eq!(
+            log_format(&["log", "--format", "-f", "2026-11-30"]),
+            Format::Json
+        );
         assert_eq!(log_format(&["log", "--format", "yaml"]), Format::Yaml);
     }
 }

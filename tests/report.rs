@@ -30,7 +30,9 @@ fn run(name: &str, frames: &[F], running: Option<F>, args: &[&str]) -> Output {
     }
     let out = Command::new(env!("CARGO_BIN_EXE_rt"))
         .args(args)
-        .env("HOME", &home).env_remove("RT_CONFIG").env_remove("RT_DATA")
+        .env("HOME", &home)
+        .env_remove("RT_CONFIG")
+        .env_remove("RT_DATA")
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&home);
@@ -78,7 +80,15 @@ fn csv(name: &str, frames: &[F], args: &[&str]) -> Vec<Row> {
         .collect()
 }
 
-fn row(period: &str, start: &str, end: &str, kind: &str, tags: &str, minutes: i64, hours: &str) -> Row {
+fn row(
+    period: &str,
+    start: &str,
+    end: &str,
+    kind: &str,
+    tags: &str,
+    minutes: i64,
+    hours: &str,
+) -> Row {
     Row {
         period: period.into(),
         start: start.into(),
@@ -92,12 +102,18 @@ fn row(period: &str, start: &str, end: &str, kind: &str, tags: &str, minutes: i6
 
 /// (kind, tags, minutes) — for tests that don't care about period columns.
 fn short(rows: &[Row]) -> Vec<(&str, &str, i64)> {
-    rows.iter().map(|r| (r.kind.as_str(), r.tags.as_str(), r.minutes)).collect()
+    rows.iter()
+        .map(|r| (r.kind.as_str(), r.tags.as_str(), r.minutes))
+        .collect()
 }
 
 const SAMPLE: &[F] = &[
     ("2026-11-30 08:00", "2026-11-30 11:00", &["kunde", "dev"]),
-    ("2026-11-30 11:00", "2026-11-30 12:00", &["kunde", "dev", "review"]),
+    (
+        "2026-11-30 11:00",
+        "2026-11-30 12:00",
+        &["kunde", "dev", "review"],
+    ),
     ("2026-11-30 13:00", "2026-11-30 13:30", &["kunde"]),
     ("2026-11-30 14:00", "2026-11-30 16:00", &["intern"]),
 ];
@@ -151,10 +167,17 @@ fn tag_order_and_duplicates_do_not_split_combinations() {
     let frames: &[F] = &[
         ("2026-11-30 08:00", "2026-11-30 09:00", &["kunde", "dev"]),
         ("2026-11-30 09:00", "2026-11-30 10:00", &["dev", "kunde"]),
-        ("2026-11-30 10:00", "2026-11-30 11:00", &["dev", "kunde", "dev"]),
+        (
+            "2026-11-30 10:00",
+            "2026-11-30 11:00",
+            &["dev", "kunde", "dev"],
+        ),
     ];
     let rows = csv("normalize", frames, &[]);
-    assert_eq!(short(&rows), [("combo", "dev kunde", 180), ("total", "", 180)]);
+    assert_eq!(
+        short(&rows),
+        [("combo", "dev kunde", 180), ("total", "", 180)]
+    );
 }
 
 #[test]
@@ -191,8 +214,24 @@ fn without_by_period_is_total_spanning_data_extent() {
     assert_eq!(
         rows,
         [
-            row("total", "2026-11-30", "2026-11-30", "combo", "intern", 120, "2.00"),
-            row("total", "2026-11-30", "2026-11-30", "total", "intern", 120, "2.00"),
+            row(
+                "total",
+                "2026-11-30",
+                "2026-11-30",
+                "combo",
+                "intern",
+                120,
+                "2.00"
+            ),
+            row(
+                "total",
+                "2026-11-30",
+                "2026-11-30",
+                "total",
+                "intern",
+                120,
+                "2.00"
+            ),
         ]
     );
 }
@@ -207,7 +246,12 @@ fn hours_have_two_decimals() {
 
 #[test]
 fn json_has_flat_records_with_numeric_durations() {
-    let out = run("json", SAMPLE, None, &["report", "+intern", "--format", "json"]);
+    let out = run(
+        "json",
+        SAMPLE,
+        None,
+        &["report", "+intern", "--format", "json"],
+    );
     assert!(out.status.success(), "{out:?}");
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let rec = &v.as_array().unwrap()[0];
@@ -247,11 +291,51 @@ fn by_day_clips_frame_over_midnight() {
     assert_eq!(
         rows,
         [
-            row("2026-11-30", "2026-11-30", "2026-11-30", "combo", "a", 60, "1.00"),
-            row("2026-11-30", "2026-11-30", "2026-11-30", "total", "", 60, "1.00"),
-            row("2026-12-01", "2026-12-01", "2026-12-01", "combo", "a", 60, "1.00"),
-            row("2026-12-01", "2026-12-01", "2026-12-01", "total", "", 60, "1.00"),
-            row("total", "2026-11-30", "2026-12-01", "total", "", 120, "2.00"),
+            row(
+                "2026-11-30",
+                "2026-11-30",
+                "2026-11-30",
+                "combo",
+                "a",
+                60,
+                "1.00"
+            ),
+            row(
+                "2026-11-30",
+                "2026-11-30",
+                "2026-11-30",
+                "total",
+                "",
+                60,
+                "1.00"
+            ),
+            row(
+                "2026-12-01",
+                "2026-12-01",
+                "2026-12-01",
+                "combo",
+                "a",
+                60,
+                "1.00"
+            ),
+            row(
+                "2026-12-01",
+                "2026-12-01",
+                "2026-12-01",
+                "total",
+                "",
+                60,
+                "1.00"
+            ),
+            row(
+                "total",
+                "2026-11-30",
+                "2026-12-01",
+                "total",
+                "",
+                120,
+                "2.00"
+            ),
         ]
     );
 }
@@ -264,7 +348,16 @@ fn by_day_skips_empty_days() {
     ];
     let rows = csv("skip-empty", frames, &["--by", "day"]);
     let periods: Vec<_> = rows.iter().map(|r| r.period.as_str()).collect();
-    assert_eq!(periods, ["2026-11-28", "2026-11-28", "2026-11-30", "2026-11-30", "total"]);
+    assert_eq!(
+        periods,
+        [
+            "2026-11-28",
+            "2026-11-28",
+            "2026-11-30",
+            "2026-11-30",
+            "total"
+        ]
+    );
 }
 
 #[test]
@@ -280,7 +373,14 @@ fn by_week_uses_iso_weeks_across_year_boundary() {
     let totals: Vec<_> = rows
         .iter()
         .filter(|r| r.kind == "total")
-        .map(|r| (r.period.as_str(), r.start.as_str(), r.end.as_str(), r.minutes))
+        .map(|r| {
+            (
+                r.period.as_str(),
+                r.start.as_str(),
+                r.end.as_str(),
+                r.minutes,
+            )
+        })
         .collect();
     assert_eq!(
         totals,
@@ -300,7 +400,14 @@ fn by_month_clips_frame_over_month_end() {
     let totals: Vec<_> = rows
         .iter()
         .filter(|r| r.kind == "total")
-        .map(|r| (r.period.as_str(), r.start.as_str(), r.end.as_str(), r.minutes))
+        .map(|r| {
+            (
+                r.period.as_str(),
+                r.start.as_str(),
+                r.end.as_str(),
+                r.minutes,
+            )
+        })
         .collect();
     assert_eq!(
         totals,
@@ -321,12 +428,26 @@ fn from_to_clip_durations_and_period_bounds() {
     let rows = csv(
         "range-clip",
         frames,
-        &["--by", "week", "--from", "2026-11-30 12:00:00", "--to", "2026-12-02 09:00:00"],
+        &[
+            "--by",
+            "week",
+            "--from",
+            "2026-11-30 12:00:00",
+            "--to",
+            "2026-12-02 09:00:00",
+        ],
     );
     let totals: Vec<_> = rows
         .iter()
         .filter(|r| r.kind == "total")
-        .map(|r| (r.period.as_str(), r.start.as_str(), r.end.as_str(), r.minutes))
+        .map(|r| {
+            (
+                r.period.as_str(),
+                r.start.as_str(),
+                r.end.as_str(),
+                r.minutes,
+            )
+        })
         .collect();
     // W49 = 2026-11-30 .. 2026-12-06, clipped to the range.
     assert_eq!(
@@ -344,11 +465,29 @@ fn bare_to_date_includes_that_day_and_clips_period() {
         ("2026-12-01 08:00", "2026-12-01 09:00", &["a"]),
         ("2026-12-03 08:00", "2026-12-03 09:00", &["a"]),
     ];
-    let rows = csv("bare-to", frames, &["--by", "month", "--from", "2026-12-01", "--to", "2026-12-02"]);
+    let rows = csv(
+        "bare-to",
+        frames,
+        &[
+            "--by",
+            "month",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-12-02",
+        ],
+    );
     let totals: Vec<_> = rows
         .iter()
         .filter(|r| r.kind == "total")
-        .map(|r| (r.period.as_str(), r.start.as_str(), r.end.as_str(), r.minutes))
+        .map(|r| {
+            (
+                r.period.as_str(),
+                r.start.as_str(),
+                r.end.as_str(),
+                r.minutes,
+            )
+        })
         .collect();
     assert_eq!(
         totals,
@@ -367,7 +506,12 @@ fn pretty_labels_make_periods_clear() {
         ("week", "2026-W49 (Mo 30.11. – So 06.12.)"),
         ("month", "2026-11 (November)"),
     ] {
-        let out = run(&format!("label-{by}"), frames, None, &["report", "--by", by]);
+        let out = run(
+            &format!("label-{by}"),
+            frames,
+            None,
+            &["report", "--by", by],
+        );
         assert!(out.status.success(), "{out:?}");
         let s = String::from_utf8(out.stdout).unwrap();
         assert!(s.contains(label), "--by {by}: missing {label:?} in\n{s}");
@@ -381,7 +525,15 @@ fn pretty_week_label_is_clipped_to_range() {
         "label-clip",
         frames,
         None,
-        &["report", "--by", "week", "--from", "2026-12-01", "--to", "2026-12-31"],
+        &[
+            "report",
+            "--by",
+            "week",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-12-31",
+        ],
     );
     let s = String::from_utf8(out.stdout).unwrap();
     assert!(s.contains("2026-W49 (Di 01.12. – So 06.12.)"), "{s}");
@@ -393,7 +545,13 @@ fn report_rejects_from_after_to() {
         "report-from-after-to",
         SAMPLE,
         None,
-        &["report", "--from", "2026-12-01", "--to", "2026-11-30 10:00:00"],
+        &[
+            "report",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-11-30 10:00:00",
+        ],
     );
     assert!(!out.status.success());
 }
@@ -401,7 +559,10 @@ fn report_rejects_from_after_to() {
 // --- range shortcuts --------------------------------------------------------
 
 fn at(d: NaiveDate, h: u32) -> String {
-    d.and_hms_opt(h, 0, 0).unwrap().format("%Y-%m-%d %H:%M").to_string()
+    d.and_hms_opt(h, 0, 0)
+        .unwrap()
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 fn monday(d: NaiveDate) -> NaiveDate {
@@ -422,7 +583,10 @@ fn shortcut_total(name: &str, shortcut: &str, days: &[NaiveDate]) -> i64 {
         .map(|(s, e)| (s.as_str(), e.as_str(), &["a"][..]))
         .collect();
     let rows = csv(name, &frames, &[shortcut]);
-    rows.iter().filter(|r| r.kind == "total").map(|r| r.minutes).sum()
+    rows.iter()
+        .filter(|r| r.kind == "total")
+        .map(|r| r.minutes)
+        .sum()
 }
 
 fn sample_days() -> Vec<NaiveDate> {
@@ -443,7 +607,10 @@ fn sample_days() -> Vec<NaiveDate> {
 }
 
 fn expected(days: &[NaiveDate], from: NaiveDate, to_incl: NaiveDate) -> i64 {
-    days.iter().filter(|d| **d >= from && **d <= to_incl).count() as i64 * 60
+    days.iter()
+        .filter(|d| **d >= from && **d <= to_incl)
+        .count() as i64
+        * 60
 }
 
 #[test]
@@ -456,9 +623,17 @@ fn shortcuts_select_whole_periods() {
     let next_month_first = first_of_month(first + Duration::days(32));
     let cases = [
         ("--today", today, today),
-        ("--yesterday", today - Duration::days(1), today - Duration::days(1)),
+        (
+            "--yesterday",
+            today - Duration::days(1),
+            today - Duration::days(1),
+        ),
         ("--week", mon, mon + Duration::days(6)),
-        ("--last-week", mon - Duration::days(7), mon - Duration::days(1)),
+        (
+            "--last-week",
+            mon - Duration::days(7),
+            mon - Duration::days(1),
+        ),
         ("--month", first, next_month_first - Duration::days(1)),
         ("--last-month", last_month_first, first - Duration::days(1)),
     ];
@@ -508,7 +683,10 @@ fn log_csv_tags(name: &str, args: &[&str]) -> Vec<String> {
 
 #[test]
 fn log_filters_by_tags_with_and() {
-    assert_eq!(log_csv_tags("log-and", &["+kunde", "+dev"]), ["kunde dev", "kunde dev review"]);
+    assert_eq!(
+        log_csv_tags("log-and", &["+kunde", "+dev"]),
+        ["kunde dev", "kunde dev review"]
+    );
 }
 
 #[test]
@@ -520,7 +698,12 @@ fn log_accepts_shortcuts() {
         (s.as_str(), e.as_str(), &["today"]),
         ("2020-01-01 10:00", "2020-01-01 11:00", &["old"]),
     ];
-    let out = run("log-today", frames, None, &["log", "--format", "csv", "--today"]);
+    let out = run(
+        "log-today",
+        frames,
+        None,
+        &["log", "--format", "csv", "--today"],
+    );
     assert!(out.status.success(), "{out:?}");
     let s = String::from_utf8(out.stdout).unwrap();
     assert!(s.contains("today") && !s.contains("old"), "{s}");

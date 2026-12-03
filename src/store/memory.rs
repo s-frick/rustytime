@@ -30,7 +30,15 @@ impl Store for MemoryStore {
     }
 
     fn frames(&self, q: &Query) -> Result<Vec<Frame>, StoreError> {
-        let mut xs: Vec<_> = self.0.lock().unwrap().0.iter().filter(|f| f.matches(q)).cloned().collect();
+        let mut xs: Vec<_> = self
+            .0
+            .lock()
+            .unwrap()
+            .0
+            .iter()
+            .filter(|f| f.matches(q))
+            .cloned()
+            .collect();
         xs.sort_by_key(|f| f.start);
         Ok(xs)
     }

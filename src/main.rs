@@ -44,11 +44,20 @@ fn main() {
         Commands::Start { at, tags } => rtime::start(store, tags, at),
         Commands::Stop { at } => rtime::stop(store, at),
         Commands::Status => rtime::status(store),
-        Commands::Log { format, tags, range } => {
+        Commands::Log {
+            format,
+            tags,
+            range,
+        } => {
             let (from, to) = range.bounds();
             rtime::log(store, format, &tags, from, to)
         }
-        Commands::Report { format, tags, by, range } => {
+        Commands::Report {
+            format,
+            tags,
+            by,
+            range,
+        } => {
             let (from, to) = range.bounds();
             rtime::report(store, format, &tags, by, from, to)
         }

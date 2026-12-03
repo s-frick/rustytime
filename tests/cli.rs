@@ -7,7 +7,9 @@ fn rt(name: &str, args: &[&str]) -> Output {
     std::fs::create_dir_all(&home).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rt"))
         .args(args)
-        .env("HOME", &home).env_remove("RT_CONFIG").env_remove("RT_DATA")
+        .env("HOME", &home)
+        .env_remove("RT_CONFIG")
+        .env_remove("RT_DATA")
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&home);
@@ -16,7 +18,16 @@ fn rt(name: &str, args: &[&str]) -> Output {
 
 #[test]
 fn log_rejects_from_after_to() {
-    let out = rt("from-after-to", &["log", "-f", "2026-12-01 10:00:00", "-t", "2026-11-30 10:00:00"]);
+    let out = rt(
+        "from-after-to",
+        &[
+            "log",
+            "-f",
+            "2026-12-01 10:00:00",
+            "-t",
+            "2026-11-30 10:00:00",
+        ],
+    );
     assert!(!out.status.success(), "from > to must fail: {out:?}");
 }
 

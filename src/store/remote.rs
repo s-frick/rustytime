@@ -22,7 +22,11 @@ impl RemoteStore {
             .http_status_as_error(false)
             .build()
             .into();
-        Self { url: url.trim_end_matches('/').to_string(), token, agent }
+        Self {
+            url: url.trim_end_matches('/').to_string(),
+            token,
+            agent,
+        }
     }
 
     fn auth<B>(&self, r: RequestBuilder<B>) -> RequestBuilder<B> {
@@ -32,19 +36,34 @@ impl RemoteStore {
         }
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, StoreError> {
+    fn get<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, StoreError> {
         let r = self.auth(self.agent.get(format!("{}{path}", self.url)));
         let r = query.iter().fold(r, |r, (k, v)| r.query(k, v));
         self.parse(r.call())
     }
 
-    fn post<T: DeserializeOwned>(&self, path: &str, body: serde_json::Value) -> Result<T, StoreError> {
-        self.parse(self.auth(self.agent.post(format!("{}{path}", self.url))).send_json(body))
+    fn post<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, StoreError> {
+        self.parse(
+            self.auth(self.agent.post(format!("{}{path}", self.url)))
+                .send_json(body),
+        )
     }
 
     /// 2xx → `T`; 401 → unauthorized; other errors → the server's `StoreError` if it sent one.
-    fn parse<T: DeserializeOwned>(&self, r: Result<Response<Body>, ureq::Error>) -> Result<T, StoreError> {
-        let backend = |e: &dyn std::fmt::Display| StoreError::Backend(format!("remote {}: {e}", self.url));
+    fn parse<T: DeserializeOwned>(
+        &self,
+        r: Result<Response<Body>, ureq::Error>,
+    ) -> Result<T, StoreError> {
+        let backend =
+            |e: &dyn std::fmt::Display| StoreError::Backend(format!("remote {}: {e}", self.url));
         let mut r = r.map_err(|e| backend(&e))?;
         let status = r.status();
         if status.is_success() {

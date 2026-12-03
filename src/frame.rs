@@ -33,7 +33,10 @@ impl Frame {
     /// Closes `running` at `end`; the only place `end < start` is rejected.
     pub fn close(running: &Running, end: NaiveDateTime) -> Result<Frame, StoreError> {
         if end < running.start {
-            return Err(StoreError::StopBeforeStart { start: running.start, end });
+            return Err(StoreError::StopBeforeStart {
+                start: running.start,
+                end,
+            });
         }
         Ok(Frame::new(running.start, end, running.tags.clone()))
     }

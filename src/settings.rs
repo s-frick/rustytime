@@ -46,7 +46,10 @@ pub struct ServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { bind: "127.0.0.1:7878".into(), token: None }
+        Self {
+            bind: "127.0.0.1:7878".into(),
+            token: None,
+        }
     }
 }
 
@@ -70,9 +73,11 @@ impl Settings {
     /// Reads `$RT_CONFIG` (default `~/.config/rustytime/config/config.toml`), creating it if missing.
     /// `$RT_DATA` forces an `fs` store at that path.
     pub fn new() -> Result<Self, ConfigError> {
-        let path = expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))?;
+        let path =
+            expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))?;
         if !Path::new(&path).exists() {
-            create_config(&path).map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
+            create_config(&path)
+                .map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
         }
 
         let mut s: Self = Config::builder()
@@ -87,7 +92,9 @@ impl Settings {
             *t = expand(t)?;
         }
         match &mut s.store {
-            StoreConfig::Fs { path: Some(x) } | StoreConfig::Remote { token: Some(x), .. } => *x = expand(x)?,
+            StoreConfig::Fs { path: Some(x) } | StoreConfig::Remote { token: Some(x), .. } => {
+                *x = expand(x)?
+            }
             _ => {}
         }
         Ok(s)
@@ -124,7 +131,8 @@ mod tests {
 
     fn with_home(name: &str, f: impl FnOnce(&Path)) {
         let _g = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("rustytime-test-{}-{name}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("rustytime-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         fs::create_dir_all(&home).unwrap();
         let old = std::env::var_os("HOME");
@@ -146,7 +154,9 @@ mod tests {
     }
 
     fn default_home(home: &Path) -> String {
-        home.join(".config/rustytime").to_string_lossy().into_owned()
+        home.join(".config/rustytime")
+            .to_string_lossy()
+            .into_owned()
     }
 
     #[test]
@@ -202,7 +212,10 @@ mod tests {
     fn expands_tilde_and_env_vars_in_home() {
         with_home("expand", |home| {
             write_config(home, "[rustytime]\nhome = \"~/data\"\n");
-            assert_eq!(Settings::new().unwrap().rustytime.home, home.join("data").to_string_lossy());
+            assert_eq!(
+                Settings::new().unwrap().rustytime.home,
+                home.join("data").to_string_lossy()
+            );
 
             std::env::set_var("RUSTYTIME_TEST_DIR", "/from-env");
             write_config(home, "[rustytime]\nhome = \"$RUSTYTIME_TEST_DIR/x\"\n");
@@ -216,7 +229,10 @@ mod tests {
     fn undefined_env_var_in_home_is_an_error() {
         with_home("undefined-var", |home| {
             std::env::remove_var("RUSTYTIME_TEST_UNDEFINED");
-            write_config(home, "[rustytime]\nhome = \"$RUSTYTIME_TEST_UNDEFINED/x\"\n");
+            write_config(
+                home,
+                "[rustytime]\nhome = \"$RUSTYTIME_TEST_UNDEFINED/x\"\n",
+            );
             assert!(Settings::new().is_err());
         });
     }
@@ -225,7 +241,11 @@ mod tests {
     fn only_config_toml_is_read() {
         with_home("single-file", |home| {
             write_config(home, "[rustytime]\nhome = \"/a\"\n");
-            fs::write(config_dir(home).join("zz.toml"), "[rustytime]\nhome = \"/b\"\n").unwrap();
+            fs::write(
+                config_dir(home).join("zz.toml"),
+                "[rustytime]\nhome = \"/b\"\n",
+            )
+            .unwrap();
             assert_eq!(Settings::new().unwrap().rustytime.home, "/a");
         });
     }
@@ -245,7 +265,12 @@ mod tests {
         with_home("store-tilde", |home| {
             write_config(home, "[store]\nkind = \"fs\"\npath = \"~/tt\"\n");
             let s = Settings::new().unwrap();
-            assert_eq!(s.store, StoreConfig::Fs { path: Some(home.join("tt").to_string_lossy().into_owned()) });
+            assert_eq!(
+                s.store,
+                StoreConfig::Fs {
+                    path: Some(home.join("tt").to_string_lossy().into_owned())
+                }
+            );
         });
     }
 
@@ -260,7 +285,13 @@ mod tests {
             let s = Settings::new();
             std::env::remove_var("RUSTYTIME_TEST_TOKEN");
             let s = s.unwrap();
-            assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: Some("t0k".into()) });
+            assert_eq!(
+                s.store,
+                StoreConfig::Remote {
+                    url: "http://h:1".into(),
+                    token: Some("t0k".into())
+                }
+            );
             assert_eq!(s.server.token.as_deref(), Some("t0k"));
         });
     }
@@ -277,7 +308,13 @@ mod tests {
             assert_eq!(created.unwrap(), StoreConfig::Fs { path: None });
             assert!(path.is_file());
             assert!(!config_dir(home).join("config.toml").exists());
-            assert_eq!(read.unwrap(), StoreConfig::Remote { url: "http://h:1".into(), token: None });
+            assert_eq!(
+                read.unwrap(),
+                StoreConfig::Remote {
+                    url: "http://h:1".into(),
+                    token: None
+                }
+            );
         });
     }
 
@@ -290,9 +327,14 @@ mod tests {
             std::env::set_var("RT_DATA", "");
             let empty = Settings::new();
             std::env::remove_var("RT_DATA");
-            let want = StoreConfig::Fs { path: Some(home.join("srv").to_string_lossy().into_owned()) };
+            let want = StoreConfig::Fs {
+                path: Some(home.join("srv").to_string_lossy().into_owned()),
+            };
             assert_eq!(s.unwrap().store, want);
-            assert!(matches!(empty.unwrap().store, StoreConfig::Remote { .. }), "empty RT_DATA is unset");
+            assert!(
+                matches!(empty.unwrap().store, StoreConfig::Remote { .. }),
+                "empty RT_DATA is unset"
+            );
         });
     }
 

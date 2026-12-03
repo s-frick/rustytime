@@ -17,7 +17,11 @@ fn print_stopped(f: &Frame) {
     println!("Stopping frame [{}] at {}.", f.tags.join(" "), f.end);
 }
 
-pub fn start(store: &dyn Store, tags: Vec<Tag>, at: Option<NaiveDateTime>) -> Result<(), StoreError> {
+pub fn start(
+    store: &dyn Store,
+    tags: Vec<Tag>,
+    at: Option<NaiveDateTime>,
+) -> Result<(), StoreError> {
     let at = at.unwrap_or_else(now);
     let label = tags.join(" ");
     if let Some(f) = store.start(tags, at)? {
@@ -47,7 +51,11 @@ pub fn log(
     from: Option<NaiveDateTime>,
     to: Option<NaiveDateTime>,
 ) -> Result<(), StoreError> {
-    let xs = store.frames(&Query { from, to, tags: tags.to_vec() })?;
+    let xs = store.frames(&Query {
+        from,
+        to,
+        tags: tags.to_vec(),
+    })?;
     if xs.is_empty() {
         println!("No frames tracked.");
         return Ok(());
@@ -98,7 +106,11 @@ pub fn report(
     from: Option<NaiveDateTime>,
     to: Option<NaiveDateTime>,
 ) -> Result<(), StoreError> {
-    let frames = store.frames(&Query { from, to, tags: tags.to_vec() })?;
+    let frames = store.frames(&Query {
+        from,
+        to,
+        tags: tags.to_vec(),
+    })?;
     let rows = aggregate(&frames, tags, by, from, to);
     match format {
         Format::Pretty => report_pretty(&rows, by),
@@ -120,7 +132,14 @@ struct Row {
     hours: f64,
 }
 
-fn row(period: &str, start: NaiveDate, end: NaiveDate, kind: &'static str, tags: String, secs: i64) -> Row {
+fn row(
+    period: &str,
+    start: NaiveDate,
+    end: NaiveDate,
+    kind: &'static str,
+    tags: String,
+    secs: i64,
+) -> Row {
     Row {
         period: period.to_string(),
         period_start: start,
@@ -151,7 +170,8 @@ fn aggregate(
     to: Option<NaiveDateTime>,
 ) -> Vec<Row> {
     // first day of period -> (key, last day, tag set -> seconds)
-    let mut periods: BTreeMap<NaiveDate, (String, NaiveDate, BTreeMap<String, i64>)> = BTreeMap::new();
+    let mut periods: BTreeMap<NaiveDate, (String, NaiveDate, BTreeMap<String, i64>)> =
+        BTreeMap::new();
     let mut extent: Option<(NaiveDateTime, NaiveDateTime)> = None;
     for f in frames {
         let mut s = from.map_or(f.start, |t| t.max(f.start));
@@ -174,7 +194,9 @@ fn aggregate(
             s = end;
         }
     }
-    let Some((min, max)) = extent else { return vec![] };
+    let Some((min, max)) = extent else {
+        return vec![];
+    };
     let last_day = |t: NaiveDateTime| (t - Duration::seconds(1)).date();
     let total_start = from.unwrap_or(min).date();
     let total_end = last_day(to.unwrap_or(max));
@@ -200,15 +222,32 @@ fn aggregate(
         rows.push(row(&key, ps, pe, "total", filter_key.clone(), total));
     }
     if by.is_some() {
-        rows.push(row("total", total_start, total_end, "total", filter_key, grand));
+        rows.push(row(
+            "total",
+            total_start,
+            total_end,
+            "total",
+            filter_key,
+            grand,
+        ));
     }
     rows
 }
 
 const WEEKDAYS: [&str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const MONTHS: [&str; 12] = [
-    "Januar", "Februar", "März", "April", "Mai", "Juni",
-    "Juli", "August", "September", "Oktober", "November", "Dezember",
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
 ];
 
 fn label(r: &Row, by: Option<By>) -> String {
@@ -254,8 +293,16 @@ fn report_pretty(rows: &[Row], by: Option<By>) {
 
 fn report_csv(rows: &[Row]) {
     let mut wtr = csv::Writer::from_writer(io::stdout());
-    wtr.write_record(["period", "period_start", "period_end", "kind", "tags", "minutes", "hours"])
-        .unwrap();
+    wtr.write_record([
+        "period",
+        "period_start",
+        "period_end",
+        "kind",
+        "tags",
+        "minutes",
+        "hours",
+    ])
+    .unwrap();
     for r in rows {
         wtr.write_record([
             r.period.clone(),

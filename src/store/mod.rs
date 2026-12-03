@@ -7,18 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub mod fs;
-pub mod remote;
 #[cfg(test)]
 pub mod memory;
+pub mod remote;
 #[cfg(test)]
 mod tests;
 
 /// Builds the configured adapter. fs path: `store.path`, else legacy `rustytime.home`.
 pub fn open(s: &crate::settings::Settings) -> Result<Box<dyn Store>, StoreError> {
     match &s.store {
-        crate::settings::StoreConfig::Fs { path } => {
-            Ok(Box::new(fs::FsStore::new(path.as_ref().unwrap_or(&s.rustytime.home))))
-        }
+        crate::settings::StoreConfig::Fs { path } => Ok(Box::new(fs::FsStore::new(
+            path.as_ref().unwrap_or(&s.rustytime.home),
+        ))),
         crate::settings::StoreConfig::Remote { url, token } => {
             Ok(Box::new(remote::RemoteStore::new(url, token.clone())))
         }
@@ -41,7 +41,10 @@ pub enum StoreError {
     /// `stop` with no running frame.
     NotRunning,
     /// Closing a running frame at a time before its start.
-    StopBeforeStart { start: NaiveDateTime, end: NaiveDateTime },
+    StopBeforeStart {
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+    },
     /// Stored data exists but can't be understood (`what` names it, e.g. a file path).
     Corrupt { what: String, detail: String },
     /// Anything else the backend reports (I/O, SQL, HTTP).
@@ -55,7 +58,9 @@ impl fmt::Display for StoreError {
             StoreError::StopBeforeStart { start, end } => {
                 write!(f, "Stop time {} is before start time {}.", end, start)
             }
-            StoreError::Corrupt { what, detail } => write!(f, "Failed parsing {}: {}", what, detail),
+            StoreError::Corrupt { what, detail } => {
+                write!(f, "Failed parsing {}: {}", what, detail)
+            }
             StoreError::Backend(e) => write!(f, "{}", e),
         }
     }

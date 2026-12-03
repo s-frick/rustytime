@@ -20,7 +20,10 @@ pub struct FsStore {
 impl FsStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         let data = path.into().join("data");
-        Self { frames: data.join("frames"), state: data.join("state") }
+        Self {
+            frames: data.join("frames"),
+            state: data.join("state"),
+        }
     }
 
     fn all_frames(&self) -> Result<Vec<Frame>, StoreError> {
@@ -31,13 +34,21 @@ impl FsStore {
     /// as a frame: crash between writing frames and replacing state).
     fn load(&self) -> Result<(Vec<Frame>, Option<Running>), StoreError> {
         let frames = self.all_frames()?;
-        let running = read::<Running>(&self.state)?
-            .filter(|r| !frames.iter().any(|f| f.start == r.start && f.tags == r.tags));
+        let running = read::<Running>(&self.state)?.filter(|r| {
+            !frames
+                .iter()
+                .any(|f| f.start == r.start && f.tags == r.tags)
+        });
         Ok((frames, running))
     }
 
     /// Appends the frame closing `running` at `at`. Must happen before state changes.
-    fn close(&self, mut frames: Vec<Frame>, running: &Running, at: NaiveDateTime) -> Result<Frame, StoreError> {
+    fn close(
+        &self,
+        mut frames: Vec<Frame>,
+        running: &Running,
+        at: NaiveDateTime,
+    ) -> Result<Frame, StoreError> {
         let f = Frame::close(running, at)?;
         frames.push(f.clone());
         write(&self.frames, &frames)?;
@@ -87,10 +98,12 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, StoreError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(backend("reading", path, e)),
     };
-    serde_json::from_str(&contents).map(Some).map_err(|e| StoreError::Corrupt {
-        what: path.display().to_string(),
-        detail: e.to_string(),
-    })
+    serde_json::from_str(&contents)
+        .map(Some)
+        .map_err(|e| StoreError::Corrupt {
+            what: path.display().to_string(),
+            detail: e.to_string(),
+        })
 }
 
 /// Writes to a temp file, fsyncs and renames it over `path`, so the file is

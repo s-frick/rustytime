@@ -10,7 +10,8 @@ struct Home(PathBuf);
 
 impl Home {
     fn new(name: &str, config: &str) -> Self {
-        let home = std::env::temp_dir().join(format!("rustytime-server-{}-{name}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("rustytime-server-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let dir = home.join(".config/rustytime/config");
         std::fs::create_dir_all(&dir).unwrap();
@@ -19,7 +20,13 @@ impl Home {
     }
 
     fn rt(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_rt")).args(args).env("HOME", &self.0).env_remove("RT_CONFIG").env_remove("RT_DATA").output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_rt"))
+            .args(args)
+            .env("HOME", &self.0)
+            .env_remove("RT_CONFIG")
+            .env_remove("RT_DATA")
+            .output()
+            .unwrap()
     }
 }
 
@@ -41,17 +48,29 @@ impl Drop for Server {
 
 fn rt_cmd(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_rt"));
-    c.args(args).env("HOME", home).env_remove("RT_CONFIG").env_remove("RT_DATA").stdout(Stdio::null()).stderr(Stdio::piped());
+    c.args(args)
+        .env("HOME", home)
+        .env_remove("RT_CONFIG")
+        .env_remove("RT_DATA")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     c
 }
 
 /// Starts `rt server --bind 127.0.0.1:0`, returns the guard and the bound address.
 fn start_server(home: &Home) -> (Server, String) {
-    let mut s = Server(rt_cmd(&home.0, &["server", "--bind", "127.0.0.1:0"]).spawn().unwrap());
+    let mut s = Server(
+        rt_cmd(&home.0, &["server", "--bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    );
     let mut err = BufReader::new(s.0.stderr.take().unwrap());
     let mut line = String::new();
     err.read_line(&mut line).unwrap();
-    let addr = line.trim().strip_prefix("listening on ").unwrap_or_else(|| panic!("first stderr line: {line:?}"));
+    let addr = line
+        .trim()
+        .strip_prefix("listening on ")
+        .unwrap_or_else(|| panic!("first stderr line: {line:?}"));
     let addr = addr.to_string();
     // Keep draining the request log so the pipe never fills up.
     std::thread::spawn(move || for _ in err.lines() {});
@@ -78,7 +97,10 @@ fn server_exits(home: &Home, args: &[&str]) -> (bool, String) {
 fn remote_client_writes_to_server_store() {
     let a = Home::new("a", "[server]\ntoken = \"secret\"\n");
     let (_server, addr) = start_server(&a);
-    let b = Home::new("b", &format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"secret\"\n"));
+    let b = Home::new(
+        "b",
+        &format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"secret\"\n"),
+    );
 
     let out = b.rt(&["start", "--at", "2026-11-30 08:00:00", "+x"]);
     assert!(out.status.success(), "{out:?}");
@@ -101,7 +123,10 @@ fn remote_client_writes_to_server_store() {
 fn wrong_token_fails_client_command() {
     let a = Home::new("tok-a", "[server]\ntoken = \"secret\"\n");
     let (_server, addr) = start_server(&a);
-    let b = Home::new("tok-b", &format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"nope\"\n"));
+    let b = Home::new(
+        "tok-b",
+        &format!("[store]\nkind = \"remote\"\nurl = \"http://{addr}\"\ntoken = \"nope\"\n"),
+    );
     let out = b.rt(&["status"]);
     assert!(!out.status.success(), "{out:?}");
     assert!(!a.0.join(".config/rustytime/data/state").exists());
@@ -109,7 +134,10 @@ fn wrong_token_fails_client_command() {
 
 #[test]
 fn server_refuses_remote_store() {
-    let h = Home::new("remote-store", "[store]\nkind = \"remote\"\nurl = \"http://127.0.0.1:1\"\n");
+    let h = Home::new(
+        "remote-store",
+        "[store]\nkind = \"remote\"\nurl = \"http://127.0.0.1:1\"\n",
+    );
     let (ok, err) = server_exits(&h, &["server", "--bind", "127.0.0.1:0"]);
     assert!(!ok);
     assert!(err.contains("remote"), "{err}");

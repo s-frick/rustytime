@@ -39,7 +39,10 @@ struct StopBody {
 pub fn handle(store: &dyn Store, token: Option<&str>, req: &Request) -> (u16, Vec<u8>) {
     if let Some(t) = token {
         let want = format!("Bearer {t}");
-        if !req.authorization.is_some_and(|a| ct_eq(a.as_bytes(), want.as_bytes())) {
+        if !req
+            .authorization
+            .is_some_and(|a| ct_eq(a.as_bytes(), want.as_bytes()))
+        {
             return error(401, "unauthorized");
         }
     }
@@ -76,7 +79,12 @@ fn reply<T: Serialize>(r: Result<T, StoreError>) -> (u16, Vec<u8>) {
 
 /// Non-Store errors: `{"error": msg}`.
 fn error(code: u16, msg: impl std::fmt::Display) -> (u16, Vec<u8>) {
-    (code, serde_json::json!({ "error": msg.to_string() }).to_string().into_bytes())
+    (
+        code,
+        serde_json::json!({ "error": msg.to_string() })
+            .to_string()
+            .into_bytes(),
+    )
 }
 
 /// Constant-time for equal lengths.
@@ -90,7 +98,10 @@ fn parse_query(q: &str) -> Result<Query, String> {
     for pair in q.split('&').filter(|p| !p.is_empty()) {
         let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
         let v = decode(v).ok_or_else(|| format!("bad encoding: {v}"))?;
-        let time = || v.parse::<NaiveDateTime>().map_err(|e| format!("{k}={v}: {e}"));
+        let time = || {
+            v.parse::<NaiveDateTime>()
+                .map_err(|e| format!("{k}={v}: {e}"))
+        };
         match k {
             "from" => out.from = Some(time()?),
             "to" => out.to = Some(time()?),
@@ -120,13 +131,19 @@ fn decode(s: &str) -> Option<String> {
 pub fn check_bind(bind: &str, token: Option<&str>) -> Result<(), String> {
     let addr: SocketAddr = bind.parse().map_err(|e| format!("bind {bind}: {e}"))?;
     if token.is_none() && !addr.ip().is_loopback() {
-        return Err(format!("bind {bind}: a [server] token is required when not on loopback"));
+        return Err(format!(
+            "bind {bind}: a [server] token is required when not on loopback"
+        ));
     }
     Ok(())
 }
 
 /// Binds, serves on a background thread, returns the actual address.
-pub fn spawn(store: Box<dyn Store>, bind: &str, token: Option<String>) -> Result<SocketAddr, String> {
+pub fn spawn(
+    store: Box<dyn Store>,
+    bind: &str,
+    token: Option<String>,
+) -> Result<SocketAddr, String> {
     check_bind(bind, token.as_deref())?;
     let server = tiny_http::Server::http(bind).map_err(|e| format!("bind {bind}: {e}"))?;
     let addr = server.server_addr().to_ip().ok_or("not an IP address")?;
@@ -155,7 +172,11 @@ pub fn spawn(store: Box<dyn Store>, bind: &str, token: Option<String>) -> Result
             };
             eprintln!("{} {path} {code}", r.method());
             let json = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-            let _ = r.respond(tiny_http::Response::from_data(out).with_status_code(code).with_header(json));
+            let _ = r.respond(
+                tiny_http::Response::from_data(out)
+                    .with_status_code(code)
+                    .with_header(json),
+            );
         }
     });
     Ok(addr)
@@ -172,21 +193,56 @@ mod tests {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    fn req<'a>(method: &'a str, path: &'a str, query: &'a str, auth: Option<&'a str>, body: &'a [u8]) -> Request<'a> {
-        Request { method, path, query, authorization: auth, body }
+    fn req<'a>(
+        method: &'a str,
+        path: &'a str,
+        query: &'a str,
+        auth: Option<&'a str>,
+        body: &'a [u8],
+    ) -> Request<'a> {
+        Request {
+            method,
+            path,
+            query,
+            authorization: auth,
+            body,
+        }
     }
 
     /// Authorized request against `s` with token "s".
     fn call(s: &dyn Store, method: &str, path: &str, query: &str, body: &str) -> (u16, Vec<u8>) {
-        handle(s, Some("s"), &req(method, path, query, Some("Bearer s"), body.as_bytes()))
+        handle(
+            s,
+            Some("s"),
+            &req(method, path, query, Some("Bearer s"), body.as_bytes()),
+        )
     }
 
     #[test]
     fn missing_or_wrong_token_is_401() {
         let s = MemoryStore::default();
-        assert_eq!(handle(&s, Some("s"), &req("GET", "/v1/running", "", None, b"")).0, 401);
-        assert_eq!(handle(&s, Some("s"), &req("GET", "/v1/running", "", Some("Bearer x"), b"")).0, 401);
-        assert_eq!(handle(&s, Some("s"), &req("GET", "/v1/running", "", Some("s"), b"")).0, 401);
+        assert_eq!(
+            handle(&s, Some("s"), &req("GET", "/v1/running", "", None, b"")).0,
+            401
+        );
+        assert_eq!(
+            handle(
+                &s,
+                Some("s"),
+                &req("GET", "/v1/running", "", Some("Bearer x"), b"")
+            )
+            .0,
+            401
+        );
+        assert_eq!(
+            handle(
+                &s,
+                Some("s"),
+                &req("GET", "/v1/running", "", Some("s"), b"")
+            )
+            .0,
+            401
+        );
     }
 
     #[test]
@@ -194,13 +250,19 @@ mod tests {
         let s = MemoryStore::default();
         let (code, body) = call(&s, "GET", "/v1/running", "", "");
         assert_eq!(code, 200);
-        assert_eq!(serde_json::from_slice::<Option<Running>>(&body).unwrap(), None);
+        assert_eq!(
+            serde_json::from_slice::<Option<Running>>(&body).unwrap(),
+            None
+        );
     }
 
     #[test]
     fn no_token_configured_accepts_requests_without_header() {
         let s = MemoryStore::default();
-        assert_eq!(handle(&s, None, &req("GET", "/v1/running", "", None, b"")).0, 200);
+        assert_eq!(
+            handle(&s, None, &req("GET", "/v1/running", "", None, b"")).0,
+            200
+        );
     }
 
     #[test]
@@ -214,31 +276,71 @@ mod tests {
     fn bad_json_body_is_400() {
         let s = MemoryStore::default();
         assert_eq!(call(&s, "POST", "/v1/start", "", "not json").0, 400);
-        assert_eq!(call(&s, "POST", "/v1/stop", "", r#"{"at":"yesterday"}"#).0, 400);
+        assert_eq!(
+            call(&s, "POST", "/v1/stop", "", r#"{"at":"yesterday"}"#).0,
+            400
+        );
     }
 
     #[test]
     fn start_stop_round_trip() {
         let s = MemoryStore::default();
-        let (code, body) = call(&s, "POST", "/v1/start", "", r#"{"tags":["a"],"at":"2026-11-30T08:00:00"}"#);
+        let (code, body) = call(
+            &s,
+            "POST",
+            "/v1/start",
+            "",
+            r#"{"tags":["a"],"at":"2026-11-30T08:00:00"}"#,
+        );
         assert_eq!(code, 200);
-        assert_eq!(serde_json::from_slice::<Option<Frame>>(&body).unwrap(), None);
+        assert_eq!(
+            serde_json::from_slice::<Option<Frame>>(&body).unwrap(),
+            None
+        );
         let (code, body) = call(&s, "GET", "/v1/running", "", "");
         assert_eq!(code, 200);
-        let want = Running { tags: vec!["a".into()], start: t("2026-11-30 08:00") };
-        assert_eq!(serde_json::from_slice::<Option<Running>>(&body).unwrap(), Some(want));
-        let (code, body) = call(&s, "POST", "/v1/stop", "", r#"{"at":"2026-11-30T09:00:00"}"#);
+        let want = Running {
+            tags: vec!["a".into()],
+            start: t("2026-11-30 08:00"),
+        };
+        assert_eq!(
+            serde_json::from_slice::<Option<Running>>(&body).unwrap(),
+            Some(want)
+        );
+        let (code, body) = call(
+            &s,
+            "POST",
+            "/v1/stop",
+            "",
+            r#"{"at":"2026-11-30T09:00:00"}"#,
+        );
         assert_eq!(code, 200);
         let f: Frame = serde_json::from_slice(&body).unwrap();
-        assert_eq!(f, Frame::new(t("2026-11-30 08:00"), t("2026-11-30 09:00"), vec!["a".into()]));
+        assert_eq!(
+            f,
+            Frame::new(
+                t("2026-11-30 08:00"),
+                t("2026-11-30 09:00"),
+                vec!["a".into()]
+            )
+        );
     }
 
     #[test]
     fn stop_without_running_is_409_with_store_error() {
         let s = MemoryStore::default();
-        let (code, body) = call(&s, "POST", "/v1/stop", "", r#"{"at":"2026-11-30T08:00:00"}"#);
+        let (code, body) = call(
+            &s,
+            "POST",
+            "/v1/stop",
+            "",
+            r#"{"at":"2026-11-30T08:00:00"}"#,
+        );
         assert_eq!(code, 409);
-        assert_eq!(serde_json::from_slice::<StoreError>(&body).unwrap(), StoreError::NotRunning);
+        assert_eq!(
+            serde_json::from_slice::<StoreError>(&body).unwrap(),
+            StoreError::NotRunning
+        );
     }
 
     /// a 08-09, b 10-11, a+b 12-13.
@@ -249,7 +351,8 @@ mod tests {
             (&["b"][..], "2026-11-30 10:00", "2026-11-30 11:00"),
             (&["a", "b"][..], "2026-11-30 12:00", "2026-11-30 13:00"),
         ] {
-            s.start(tg.iter().map(|x| x.to_string()).collect(), t(a)).unwrap();
+            s.start(tg.iter().map(|x| x.to_string()).collect(), t(a))
+                .unwrap();
             s.stop(t(b)).unwrap();
         }
         s
@@ -259,7 +362,9 @@ mod tests {
         let (code, body) = call(s, "GET", "/v1/frames", query, "");
         assert_eq!(code, 200, "{query}: {}", String::from_utf8_lossy(&body));
         let xs: Vec<Frame> = serde_json::from_slice(&body).unwrap();
-        xs.iter().map(|f| f.start.format("%H").to_string()).collect()
+        xs.iter()
+            .map(|f| f.start.format("%H").to_string())
+            .collect()
     }
 
     #[test]
@@ -271,7 +376,13 @@ mod tests {
         assert_eq!(frame_starts(&s, "from=2026-11-30T11:00:00"), ["12"]);
         assert_eq!(frame_starts(&s, "to=2026-11-30T10:00:00"), ["08"]);
         // Clients may percent-encode the colons.
-        assert_eq!(frame_starts(&s, "from=2026-11-30T08%3A30%3A00&to=2026-11-30T10%3A30%3A00"), ["08", "10"]);
+        assert_eq!(
+            frame_starts(
+                &s,
+                "from=2026-11-30T08%3A30%3A00&to=2026-11-30T10%3A30%3A00"
+            ),
+            ["08", "10"]
+        );
     }
 
     #[test]
