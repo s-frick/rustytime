@@ -3,12 +3,16 @@
 //!
 //! All routes under `/v1`, `Authorization: Bearer <token>`:
 //! `GET running` → `Running|null`, `POST start {tags,at}` → `Frame|null`,
-//! `POST stop {at}` → `Frame`, `GET frames?from=&to=&tag=a&tag=b` → `[Frame]`.
+//! `POST stop {at}` → `Frame`, `GET frames?from=&to=&tag=a&tag=b` → `[Frame]`,
+//! `GET report?from=&to=&tag=&by=day|week|month` → the rows of `rt report --format json`.
+//! `GET /` (no token) is the web app, a client of these routes.
 //! Errors: serialized `StoreError`; 409 NotRunning/StopBeforeStart, 500 Corrupt/Backend,
 //! 401 bad token, 404 unknown route, 400 bad body/query.
 
+use crate::cli::By;
 use crate::store::{Query, Store, StoreError};
 use chrono::NaiveDateTime;
+use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::net::SocketAddr;
@@ -60,8 +64,36 @@ pub fn handle(store: &dyn Store, token: Option<&str>, req: &Request) -> (u16, Ve
             Ok(q) => reply(store.frames(&q)),
             Err(e) => error(400, e),
         },
+        ("GET", "/v1/report") => {
+            match parse_query(req.query).and_then(|q| Ok((parse_by(req.query)?, q))) {
+                Ok((by, q)) => reply(
+                    store
+                        .frames(&q)
+                        .map(|fs| crate::rtime::aggregate(&fs, &q.tags, by, q.from, q.to)),
+                ),
+                Err(e) => error(400, e),
+            }
+        }
         _ => error(404, "not found"),
     }
+}
+
+/// The web app: one static page. It holds no data and calls `/v1` with the token the user enters.
+pub fn page() -> Vec<u8> {
+    include_str!("web/index.html")
+        .replace("{{VERSION}}", env!("CARGO_PKG_VERSION"))
+        .into_bytes()
+}
+
+/// The page may only talk to this server: no third-party scripts, styles or requests.
+const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
+/// `by=day|week|month` of a report query; absent means one total period.
+fn parse_by(q: &str) -> Result<Option<By>, String> {
+    q.split('&')
+        .find_map(|p| p.strip_prefix("by="))
+        .map(|v| By::from_str(v, true).map_err(|e| format!("by={v}: {e}")))
+        .transpose()
 }
 
 fn reply<T: Serialize>(r: Result<T, StoreError>) -> (u16, Vec<u8>) {
@@ -154,9 +186,11 @@ pub fn spawn(
             let mut body = Vec::new();
             let url = r.url().to_string();
             let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+            let is_page = r.method() == &tiny_http::Method::Get && path == "/";
             // Cap before auth: unauthenticated clients must not exhaust memory.
             let (code, out) = match r.as_reader().take(1 << 20).read_to_end(&mut body) {
                 Err(e) => error(400, e),
+                Ok(_) if is_page => (200, page()),
                 Ok(_) => {
                     let auth = r.headers().iter().find(|h| h.field.equiv("Authorization"));
                     let req = Request {
@@ -171,12 +205,14 @@ pub fn spawn(
                 }
             };
             eprintln!("{} {path} {code}", r.method());
-            let json = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
-            let _ = r.respond(
-                tiny_http::Response::from_data(out)
-                    .with_status_code(code)
-                    .with_header(json),
-            );
+            let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
+            let resp = tiny_http::Response::from_data(out).with_status_code(code);
+            let _ = r.respond(if is_page {
+                resp.with_header(header("Content-Type", "text/html; charset=utf-8"))
+                    .with_header(header("Content-Security-Policy", PAGE_CSP))
+            } else {
+                resp.with_header(header("Content-Type", "application/json"))
+            });
         }
     });
     Ok(addr)
@@ -383,6 +419,43 @@ mod tests {
             ),
             ["08", "10"]
         );
+    }
+
+    #[test]
+    fn report_sums_per_period() {
+        let s = seeded();
+        let (code, body) = call(&s, "GET", "/v1/report", "tag=a&by=day", "");
+        assert_eq!(code, 200, "{}", String::from_utf8_lossy(&body));
+        let rows: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let got: Vec<_> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["period"].as_str().unwrap(),
+                    r["kind"].as_str().unwrap(),
+                    r["minutes"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("2026-11-30", "combo", 60),
+                ("2026-11-30", "combo", 60),
+                ("2026-11-30", "total", 120),
+                ("total", "total", 120)
+            ]
+        );
+        assert_eq!(call(&s, "GET", "/v1/report", "by=year", "").0, 400);
+    }
+
+    #[test]
+    fn page_carries_the_version() {
+        let p = String::from_utf8(page()).unwrap();
+        assert!(p.contains(concat!("rustytime ", env!("CARGO_PKG_VERSION"))));
+        assert!(!p.contains("{{"));
     }
 
     #[test]

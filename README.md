@@ -31,6 +31,7 @@ A constantly changing list of things that work or should work in future.
 - [x] Aggregations
 - [x] Reports `rt report`
 - [x] Server mode `rt server` and `remote` store
+- [x] Web app served by `rt server` (start/stop, status, log, report), made for phones
 
 ## Install
 
@@ -224,8 +225,13 @@ All routes need `Authorization: Bearer <token>` and speak JSON:
 | POST | `/v1/start` | `{"tags": [..], "at": "2026-11-30T08:00:00"}` | the closed frame or `null` |
 | POST | `/v1/stop` | `{"at": "2026-11-30T09:00:00"}` | the closed frame |
 | GET | `/v1/frames` | `?from=&to=&tag=a&tag=b` (tags AND-combined) | frames |
+| GET | `/v1/report` | `?from=&to=&tag=a&by=day\|week\|month` | the rows of `rt report --format json` |
 
 Times are naive local times sent by the client; devices in different time zones are not normalized.
+
+#### Web app
+
+Open the server's address in a browser (e.g. `http://127.0.0.1:7878/`) to track from your phone: start/stop with tags and an optional time, status, log and report with the same range and tag filters as the CLI, and JSON/CSV/YAML export. Tags are entered without the `+`. `GET /` itself needs no token (the page holds no data); enter the `[server] token` under settings, it is kept in that browser's local storage. Use it over TLS or Tailscale like the rest of the API.
 
 To migrate, copy your `data/` directory (e.g. `~/.config/rustytime/data`) to the server.
 

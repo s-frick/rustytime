@@ -150,3 +150,19 @@ fn server_refuses_public_bind_without_token() {
     assert!(!ok);
     assert!(err.contains("token"), "{err}");
 }
+
+#[test]
+fn web_app_is_served_without_token() {
+    let a = Home::new("web", "[server]\ntoken = \"secret\"\n");
+    let (_server, addr) = start_server(&a);
+    let mut r = ureq::get(format!("http://{addr}/")).call().unwrap();
+    assert_eq!(r.status(), 200);
+    let ctype = r.headers()["content-type"].to_str().unwrap().to_string();
+    assert!(ctype.starts_with("text/html"), "{ctype}");
+    assert!(r.headers().contains_key("content-security-policy"));
+    let body = r.body_mut().read_to_string().unwrap();
+    assert!(body.contains("<title>rustytime</title>"), "{body}");
+    // The API behind it still needs the token.
+    let api = ureq::get(format!("http://{addr}/v1/running")).call();
+    assert!(matches!(api, Err(ureq::Error::StatusCode(401))), "{api:?}");
+}

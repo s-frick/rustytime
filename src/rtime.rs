@@ -122,7 +122,7 @@ pub fn report(
 }
 
 #[derive(Debug, Serialize)]
-struct Row {
+pub struct Row {
     period: String,
     period_start: NaiveDate,
     period_end: NaiveDate,
@@ -162,7 +162,7 @@ fn tag_key(tags: &[Tag]) -> String {
 /// period and exact tag set (`frames` are already filtered by tags; `filter` only
 /// labels the totals). Each period ends with a total row; with `by` a
 /// grand total follows.
-fn aggregate(
+pub fn aggregate(
     frames: &[Frame],
     filter: &[Tag],
     by: Option<By>,

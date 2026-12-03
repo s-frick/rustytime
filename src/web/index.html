@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151311">
+<title>rustytime</title>
+<style>
+:root{--bg:#151311;--surface:#1F1C19;--line:#35302B;--hair:#2A2622;--text:#F0EBE5;--muted:#A89F96;--accent:#E8703A;--on-accent:#1A0E07;--tint:#2A1C14;--chip:#2E2925;
+--mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);-webkit-text-size-adjust:100%}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--accent)}
+h1{margin:0;font-size:22px;line-height:28px}
+#app{max-width:480px;min-height:100dvh;margin:0 auto;display:flex;flex-direction:column}
+header{display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 8px 0 20px}
+header.back{justify-content:flex-start;gap:4px;padding:0 20px 0 8px}
+header.back h1{font-size:17px}
+.brand{font:700 15px var(--mono)}
+.brand b{color:var(--accent)}
+.icon{display:flex;width:44px;height:44px;align-items:center;justify-content:center;color:var(--muted)}
+header.back .icon{color:var(--text)}
+main{flex:1;padding:8px 20px calc(88px + env(safe-area-inset-bottom))}
+.view{display:flex;flex-direction:column;gap:24px}
+#v-data{gap:14px}
+.field{display:flex;flex-direction:column;gap:8px}
+.label{font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.muted{color:var(--muted)}
+.mono{font-family:var(--mono)}
+#timer{font:500 56px/64px var(--mono);color:#857B72}
+#timer.on{color:var(--accent)}
+.status{display:flex;flex-direction:column;gap:6px;padding-top:12px}
+.statusline{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted)}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.dot.off{background:#857B72}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding-top:10px}
+.chip{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;background:var(--chip);font:500 14px var(--mono)}
+.box{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-height:52px;padding:4px 12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.box input{flex:1;min-width:80px;height:44px;background:transparent;border:0;font:16px var(--mono)}
+.chipbtn{display:flex;align-items:center;height:44px;padding:0;background:none;border:0}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.opt{height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:15px;font-weight:600}
+input.opt{font:16px var(--mono);width:100%}
+.opt.sel,.opt[aria-pressed=true]{border:1.5px solid var(--accent);background:var(--tint)}
+.cta{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:56px;border-radius:14px;border:0;background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:700}
+.cta.stop{background:var(--text);color:var(--bg)}
+.ghost{width:100%;height:48px;border-radius:14px;border:1px solid var(--line);background:transparent;font-size:15px;font-weight:600}
+.list{display:flex;flex-direction:column}
+.list button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:0;background:none;border:0;border-bottom:1px solid var(--hair);font:14px var(--mono);text-align:left}
+.list button:last-child{border-bottom:0}
+.list button svg{flex:none;color:var(--muted)}
+.list button.more{color:var(--accent);font:600 14px var(--sans)}
+.list button.more svg{color:inherit}
+.scroller{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -20px;padding:0 20px}
+.scroller::-webkit-scrollbar{display:none}
+.pill{flex:none;height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:var(--surface);font-size:14px;font-weight:500;white-space:nowrap}
+.pill[aria-pressed=true]{border-color:var(--accent);background:var(--accent);color:var(--on-accent);font-weight:700}
+.date{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--muted)}
+.date.sel{border:1.5px solid var(--accent);background:var(--tint)}
+.date input{flex:1;min-width:0;background:transparent;border:0;font-size:16px;color:var(--text)}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));height:44px;border-radius:12px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--muted);font-size:14px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);font-weight:700}
+.sum{display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 16px;border-radius:14px;background:var(--surface)}
+.sum b{font:700 28px var(--mono);color:var(--accent)}
+.out{display:flex;flex-direction:column;gap:6px}
+.group{display:flex;align-items:center;justify-content:space-between;height:28px;font-size:13px;font-weight:600;color:var(--muted)}
+.group span:last-child{font:400 13px var(--mono)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;border-top:1px solid var(--hair);font:14px var(--mono)}
+.row div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.row small{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.row b,.bar b{flex:none;white-space:nowrap}
+.bar{display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:44px;font:14px var(--mono)}
+.bar div{display:flex;justify-content:space-between;gap:12px;overflow-wrap:anywhere}
+.bar i{display:block;height:4px;border-radius:2px;background:var(--hair)}
+.bar i i{background:var(--accent)}
+.export{display:flex;align-items:center;gap:8px;padding-top:6px}
+.export button{flex:1;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font:500 13px var(--mono)}
+.card{display:flex;align-items:center;gap:10px;min-height:52px;padding:8px 14px;border-radius:12px;background:var(--surface);font-size:14px;flex-wrap:wrap}
+#token{height:52px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font:16px var(--mono);width:100%}
+.hint{font-size:13px;line-height:19px;color:var(--muted)}
+.kv{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-bottom:1px solid var(--hair);font-size:14px}
+.kv:last-child{border-bottom:0}
+nav{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:480px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:calc(64px + env(safe-area-inset-bottom));padding-bottom:calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#1A1715}
+nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;font-weight:600;text-decoration:none;color:var(--muted)}
+nav a[aria-current]{color:var(--accent)}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(80px + env(safe-area-inset-bottom));max-width:448px;margin:0 auto;padding:12px 16px;border-radius:12px;background:var(--text);color:var(--bg);font-size:14px;font-weight:600}
+</style>
+</head>
+<body>
+<template id="i-play"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg></template>
+<template id="i-x"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#A89F96" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></template>
+<template id="i-plus"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></template>
+<div id="app">
+<header id="head">
+<span class="brand">rusty<b>time</b></span>
+<a class="icon" href="#settings" aria-label="Einstellungen"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></a>
+</header>
+<header id="head-back" class="back" hidden>
+<a class="icon" href="#tracker" aria-label="Zurück zum Tracker"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+<h1>Einstellungen</h1>
+</header>
+<main>
+
+<section class="view" id="v-tracker" hidden>
+<div class="status">
+<span class="label">Status</span>
+<span id="timer">00:00:00</span>
+<div class="statusline"><span class="dot" id="run-dot" hidden></span><span id="status-line"></span></div>
+<div class="chips" id="run-tags" hidden></div>
+</div>
+<form id="tagform" class="field">
+<label class="label" for="tags">Tags</label>
+<div class="box" id="tagbox"><input id="tags" type="text" placeholder="tag" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go"></div>
+</form>
+<div class="field">
+<span class="label" id="at-label">Startzeit</span>
+<div class="two">
+<button type="button" class="opt" id="now" aria-pressed="true">Jetzt</button>
+<input type="time" class="opt" id="at" aria-labelledby="at-label">
+</div>
+</div>
+<button type="submit" form="tagform" class="cta" id="start"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span id="start-text">Start</span></button>
+<button type="button" class="cta stop" id="stop" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+<div class="field" id="recent-wrap" hidden>
+<span class="label" id="recent-label">Zuletzt verwendet</span>
+<span class="hint" id="recent-hint" hidden>Stoppt den laufenden Frame und startet den neuen.</span>
+<div class="list" id="recent"></div>
+</div>
+</section>
+
+<section class="view" id="v-data" hidden>
+<h1 id="data-title">Log</h1>
+<div class="scroller" id="shortcuts">
+<button type="button" class="pill" data-s="today">Heute</button>
+<button type="button" class="pill" data-s="yesterday">Gestern</button>
+<button type="button" class="pill" data-s="week">Woche</button>
+<button type="button" class="pill" data-s="last-week">Letzte Woche</button>
+<button type="button" class="pill" data-s="month">Monat</button>
+<button type="button" class="pill" data-s="last-month">Letzter Monat</button>
+</div>
+<div class="two">
+<label class="date">Von<input type="date" id="from"></label>
+<label class="date">Bis<input type="date" id="to"></label>
+</div>
+<div class="box"><input id="filter" type="text" aria-label="Nach Tags filtern" placeholder="Tags filtern, z. B. kunde dev" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search"></div>
+<div class="seg" id="by" role="group" aria-label="Gruppieren nach" hidden>
+<button type="button" data-by="">Gesamt</button>
+<button type="button" data-by="day">Tag</button>
+<button type="button" data-by="week">Woche</button>
+<button type="button" data-by="month">Monat</button>
+</div>
+<div class="sum" id="sum" hidden><span class="label">Summe</span><b id="sum-val"></b></div>
+<div class="out" id="out"></div>
+<div class="export">
+<span class="label">Export</span>
+<button type="button" data-fmt="json">JSON</button>
+<button type="button" data-fmt="csv">CSV</button>
+<button type="button" data-fmt="yaml">YAML</button>
+</div>
+</section>
+
+<section class="view" id="v-settings" hidden>
+<div class="field">
+<span class="label">Verbindung</span>
+<div class="card"><span class="dot off" id="conn-dot"></span><span id="conn-text">Prüfe Verbindung …</span><span class="mono" id="conn-host"></span></div>
+</div>
+<form id="tokenform" class="field">
+<label for="token"><b>Token</b></label>
+<input id="token" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+<span class="hint">Der Wert von <span class="mono">[server] token</span> aus der config.toml. Wird nur auf diesem Gerät gespeichert.</span>
+<button type="submit" class="cta">Speichern</button>
+<button type="button" class="ghost" id="forget">Token entfernen</button>
+</form>
+<div class="field">
+<span class="label">Info</span>
+<div>
+<div class="kv"><span>Version</span><span class="mono muted">rustytime {{VERSION}}</span></div>
+<div class="kv"><span>Zeiten</span><span class="muted">lokale Zeit dieses Geräts</span></div>
+</div>
+</div>
+</section>
+
+</main>
+<nav id="nav" aria-label="Hauptnavigation">
+<a href="#tracker"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Tracker</a>
+<a href="#log"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Log</a>
+<a href="#report"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Report</a>
+</nav>
+<div id="toast" role="alert" hidden></div>
+</div>
+<script>
+'use strict';
+// Client of the /v1 API in src/server.rs. Times are naive local times, like the CLI sends them.
+const $ = s => document.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids); // strings become text nodes: tags are never parsed as HTML
+  return e;
+};
+const icon = n => $('#i-' + n).content.firstElementChild.cloneNode(true);
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const iso = d => `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+const hm = m => `${Math.floor(m / 60)}h ${pad(m % 60)}m`;
+const splitTags = s => [...new Set(s.split(/[\s,]+/).map(t => t.replace(/^\++/, '')).filter(Boolean))];
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 4000);
+}
+const run = fn => Promise.resolve().then(fn).catch(e => toast(e.message));
+
+async function api(path, body) {
+  const token = localStorage.getItem('rt_token');
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => null);
+  if (r.ok) return j;
+  if (r.status === 401) {
+    location.hash = '#settings';
+    throw new Error('Token fehlt oder ist falsch.');
+  }
+  if (j === 'NotRunning') throw new Error('Kein Frame läuft.');
+  if (j && j.StopBeforeStart) throw new Error('Die Zeit liegt vor dem Start des laufenden Frames.');
+  throw new Error((j && (j.error || j.Backend)) || `Fehler ${r.status}`);
+}
+
+// ---- Tracker ----
+let running = null, today = 0, recent = [], tags = [], switching = false;
+
+/// `--at`: the picked time today, else now.
+const at = () => ($('#at').value ? `${ymd(new Date())}T${$('#at').value.slice(0, 5)}:00` : iso(new Date()));
+
+async function loadTracker() {
+  const n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+  const d1 = new Date(d0), since = new Date(d0);
+  d1.setDate(d1.getDate() + 1);
+  since.setDate(since.getDate() - 30);
+  const [r, rep, frames] = await Promise.all([
+    api('/v1/running'),
+    api(`/v1/report?from=${iso(d0)}&to=${iso(d1)}`),
+    api(`/v1/frames?from=${iso(since)}`),
+  ]);
+  running = r;
+  today = rep.length ? rep[rep.length - 1].minutes : 0;
+  const seen = new Set(r ? [r.tags.join(' ')] : []);
+  recent = [];
+  for (const f of frames.sort((a, b) => b.start.localeCompare(a.start))) {
+    const k = f.tags.join(' ');
+    if (!seen.has(k) && recent.length < 3) recent.push(f.tags);
+    seen.add(k);
+  }
+  renderTracker();
+}
+
+function tick() {
+  const s = running ? Math.max(0, Math.floor((Date.now() - new Date(running.start)) / 1000)) : 0;
+  $('#timer').textContent = [s / 3600, (s / 60) % 60, s % 60].map(x => pad(Math.floor(x))).join(':');
+}
+
+function renderChips() {
+  $('#tagbox').querySelectorAll('button').forEach(b => b.remove());
+  for (const t of tags) {
+    const drop = () => { tags = tags.filter(x => x !== t); renderChips(); };
+    $('#tags').before(h('button', { type: 'button', class: 'chipbtn', 'aria-label': `Tag ${t} entfernen`, onclick: drop },
+      h('span', { class: 'chip' }, t, icon('x'))));
+  }
+}
+
+function renderTracker() {
+  const on = !!running;
+  $('#timer').classList.toggle('on', on);
+  tick();
+  $('#run-dot').hidden = !on;
+  const day = on && running.start.slice(0, 10) !== ymd(new Date()) ? running.start.slice(8, 10) + '.' + running.start.slice(5, 7) + '. ' : '';
+  $('#status-line').textContent = (on ? `Läuft seit ${day}${running.start.slice(11, 16)}` : 'Kein Frame läuft') + ` · Heute ${hm(today)}`;
+  $('#run-tags').hidden = !on;
+  $('#run-tags').replaceChildren(...(on ? running.tags : []).map(t => h('span', { class: 'chip' }, t)));
+  $('#tagform').hidden = $('#start').hidden = on && !switching;
+  $('#start-text').textContent = on ? 'Wechseln' : 'Start';
+  $('#stop').hidden = !on;
+  $('#at-label').textContent = on ? 'Stoppzeit' : 'Startzeit';
+  $('#recent-label').textContent = on ? 'Wechseln zu' : 'Zuletzt verwendet';
+  $('#recent-hint').hidden = !on;
+  $('#recent-wrap').hidden = !on && !recent.length;
+  const rows = recent.map(ts => h('button', { type: 'button', onclick: () => run(() => start(ts)) }, ts.join(' '), icon('play')));
+  if (on && !switching) {
+    const more = () => { switching = true; renderTracker(); $('#tags').focus(); };
+    rows.push(h('button', { type: 'button', class: 'more', onclick: more }, 'Andere Tags …', icon('plus')));
+  }
+  $('#recent').replaceChildren(...rows);
+  renderChips();
+}
+
+function commitTags() {
+  tags = splitTags(tags.join(' ') + ' ' + $('#tags').value);
+  $('#tags').value = '';
+  renderChips();
+}
+
+function setAt(v) {
+  $('#at').value = v;
+  $('#now').setAttribute('aria-pressed', String(!v));
+  $('#at').classList.toggle('sel', !!v);
+}
+
+async function start(ts) {
+  if (!ts.length) throw new Error('Mindestens ein Tag ist nötig.');
+  await api('/v1/start', { tags: ts, at: at() });
+  tags = [];
+  switching = false;
+  setAt('');
+  await loadTracker();
+}
+
+$('#tags').addEventListener('input', e => { if (/[\s,]/.test(e.target.value)) commitTags(); });
+$('#tags').addEventListener('keydown', e => {
+  if (e.key === 'Backspace' && !e.target.value && tags.length) { tags.pop(); renderChips(); }
+});
+$('#tagform').addEventListener('submit', e => { e.preventDefault(); commitTags(); run(() => start(tags)); });
+$('#now').addEventListener('click', () => setAt(''));
+$('#at').addEventListener('input', e => setAt(e.target.value));
+// A tap anywhere on the field opens the picker, starting from the current time.
+$('#at').addEventListener('click', e => {
+  const n = new Date();
+  if (!e.target.value) setAt(`${pad(n.getHours())}:${pad(n.getMinutes())}`);
+  try { e.target.showPicker(); } catch { /* no picker API: the field is still editable by hand */ }
+});
+$('#stop').addEventListener('click', () => run(async () => {
+  await api('/v1/stop', { at: at() });
+  switching = false;
+  setAt('');
+  await loadTracker();
+}));
+setInterval(tick, 1000);
+
+// ---- Log & Report (one shared filter) ----
+const F = { short: 'week', from: '', to: '', tags: '', by: '' };
+let view = 'tracker', data = [];
+
+/// `[from, to)` like the CLI: ISO weeks Mon–Sun, calendar months; a bare "Bis" day is inclusive.
+function bounds() {
+  if (!F.short) {
+    let to = '';
+    if (F.to) {
+      const x = new Date(F.to + 'T00:00:00');
+      x.setDate(x.getDate() + 1);
+      to = iso(x);
+    }
+    return [F.from && F.from + 'T00:00:00', to];
+  }
+  const t = new Date(), Y = t.getFullYear(), M = t.getMonth(), D = t.getDate();
+  const mon = D - ((t.getDay() + 6) % 7);
+  const d = (m, day) => new Date(Y, m, day); // Date normalizes overflow: day 0, month -1, ...
+  return {
+    'today': [d(M, D), d(M, D + 1)],
+    'yesterday': [d(M, D - 1), d(M, D)],
+    'week': [d(M, mon), d(M, mon + 7)],
+    'last-week': [d(M, mon - 7), d(M, mon)],
+    'month': [d(M, 1), d(M + 1, 1)],
+    'last-month': [d(M - 1, 1), d(M, 1)],
+  }[F.short].map(iso);
+}
+
+async function loadData() {
+  const [from, to] = bounds();
+  if (from && to && from > to) throw new Error('„Von“ darf nicht nach „Bis“ liegen.');
+  const q = [];
+  if (from) q.push('from=' + from);
+  if (to) q.push('to=' + to);
+  for (const t of splitTags(F.tags)) q.push('tag=' + encodeURIComponent(t));
+  if (view === 'report' && F.by) q.push('by=' + F.by);
+  renderFilter();
+  const forView = view;
+  const res = await api(`/v1/${view === 'log' ? 'frames' : 'report'}?${q.join('&')}`);
+  if (view !== forView) return;
+  data = res;
+  (view === 'log' ? renderLog : renderReport)();
+}
+
+function renderFilter() {
+  $('#data-title').textContent = view === 'log' ? 'Log' : 'Report';
+  $('#by').hidden = $('#sum').hidden = view !== 'report';
+  for (const b of $('#shortcuts').children) b.setAttribute('aria-pressed', String(b.dataset.s === F.short));
+  for (const b of $('#by').children) b.setAttribute('aria-pressed', String(b.dataset.by === F.by));
+  $('#from').value = F.from;
+  $('#to').value = F.to;
+  $('#from').parentElement.classList.toggle('sel', !!F.from);
+  $('#to').parentElement.classList.toggle('sel', !!F.to);
+}
+
+const empty = () => h('p', { class: 'muted' }, 'Keine Frames im Zeitraum.');
+const group = (name, total) => h('div', { class: 'group' }, h('span', {}, name), h('span', {}, total));
+const mins = f => Math.floor((new Date(f.end) - new Date(f.start)) / 60000);
+
+function renderLog() {
+  const days = new Map();
+  for (const f of data.slice().sort((a, b) => b.start.localeCompare(a.start))) {
+    const k = f.start.slice(0, 10);
+    if (!days.has(k)) days.set(k, []);
+    days.get(k).push(f);
+  }
+  const out = [];
+  for (const [k, fs] of days) {
+    const name = new Date(k + 'T00:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
+    out.push(group(name, hm(fs.reduce((a, f) => a + mins(f), 0))));
+    for (const f of fs) {
+      out.push(h('div', { class: 'row' },
+        h('div', {}, h('span', {}, `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`), h('small', {}, f.tags.join(' '))),
+        h('b', {}, hm(mins(f)))));
+    }
+  }
+  $('#out').replaceChildren(...(out.length ? out : [empty()]));
+}
+
+/// Rows from /v1/report: per period its combos then a total; with `by` a grand total last.
+function renderReport() {
+  $('#sum-val').textContent = hm(data.length ? data[data.length - 1].minutes : 0);
+  const max = Math.max(1, ...data.filter(r => r.kind === 'combo').map(r => r.minutes));
+  const out = [];
+  let cur = null;
+  for (const r of data) {
+    if (r.kind !== 'combo') continue;
+    if (F.by && r.period !== cur) {
+      cur = r.period;
+      out.push(group(cur, hm(data.find(x => x.kind === 'total' && x.period === cur).minutes)));
+    }
+    const fill = h('i');
+    fill.style.width = (100 * r.minutes) / max + '%';
+    out.push(h('div', { class: 'bar' }, h('div', {}, h('span', {}, r.tags), h('b', {}, hm(r.minutes))), h('i', {}, fill)));
+  }
+  $('#out').replaceChildren(...(out.length ? out : [empty()]));
+}
+
+const csvCell = v => (/[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v);
+
+function exportData(fmt) {
+  if (!data.length) throw new Error('Nichts zu exportieren.');
+  let text;
+  if (fmt === 'json') text = JSON.stringify(data);
+  else if (fmt === 'yaml') {
+    // JSON scalars and flow lists are valid YAML.
+    text = data.map(o => Object.entries(o).map(([k, v], i) => (i ? '  ' : '- ') + k + ': ' + JSON.stringify(v)).join('\n')).join('\n') + '\n';
+  } else {
+    const flat = view === 'log'
+      ? data.map(f => ({ id: f.id, start: f.start.replace('T', ' '), end: f.end.replace('T', ' '), tags: f.tags.join(' ') }))
+      : data.map(r => ({ ...r, hours: r.hours.toFixed(2) }));
+    const cols = Object.keys(flat[0]);
+    text = [cols, ...flat.map(o => cols.map(c => String(o[c])))].map(r => r.map(csvCell).join(',')).join('\n') + '\n';
+  }
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `rustytime-${view}.${fmt}` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+$('#shortcuts').addEventListener('click', e => {
+  const s = e.target.dataset.s;
+  if (!s) return;
+  Object.assign(F, { short: F.short === s ? '' : s, from: '', to: '' });
+  run(loadData);
+});
+for (const id of ['from', 'to']) {
+  $('#' + id).addEventListener('change', e => { F[id] = e.target.value; F.short = ''; run(loadData); });
+}
+$('#filter').addEventListener('change', e => { F.tags = e.target.value; run(loadData); });
+$('#by').addEventListener('click', e => {
+  if (e.target.dataset.by === undefined) return;
+  F.by = e.target.dataset.by;
+  run(loadData);
+});
+$('.export').addEventListener('click', e => { if (e.target.dataset.fmt) run(() => exportData(e.target.dataset.fmt)); });
+
+// ---- Settings ----
+async function loadSettings() {
+  $('#token').value = localStorage.getItem('rt_token') || '';
+  $('#conn-host').textContent = '';
+  const ok = await api('/v1/running').then(() => true, () => false);
+  $('#conn-dot').classList.toggle('off', !ok);
+  $('#conn-text').textContent = ok ? 'Verbunden mit' : 'Nicht verbunden – Token prüfen.';
+  $('#conn-host').textContent = ok ? location.host : '';
+}
+$('#tokenform').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = $('#token').value.trim();
+  if (t) localStorage.setItem('rt_token', t); else localStorage.removeItem('rt_token');
+  run(loadSettings);
+});
+$('#forget').addEventListener('click', () => { localStorage.removeItem('rt_token'); run(loadSettings); });
+
+// ---- Routing ----
+function route() {
+  view = { '#log': 'log', '#report': 'report', '#settings': 'settings' }[location.hash] || 'tracker';
+  const data_ = view === 'log' || view === 'report';
+  $('#v-tracker').hidden = view !== 'tracker';
+  $('#v-data').hidden = !data_;
+  $('#v-settings').hidden = view !== 'settings';
+  $('#head').hidden = $('#nav').hidden = view === 'settings';
+  $('#head-back').hidden = view !== 'settings';
+  for (const a of $('#nav').children) {
+    if (a.hash === '#' + view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  if (data_) { data = []; $('#out').replaceChildren(); }
+  run(view === 'tracker' ? loadTracker : view === 'settings' ? loadSettings : loadData);
+}
+addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && view === 'tracker') run(loadTracker); });
+route();
+</script>
+</body>
+</html>
