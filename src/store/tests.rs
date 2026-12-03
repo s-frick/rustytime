@@ -255,6 +255,24 @@ macro_rules! contract {
                 assert_eq!(s.delete("nope"), Err(StoreError::NotFound));
                 assert_eq!(s.frames(&Query::default()).unwrap().len(), 3);
             }
+
+            #[test]
+            $(#[$m])*
+            fn identical_frames_are_updated_and_deleted_one_at_a_time() {
+                let s = seeded();
+                let all = s.frames(&Query::default()).unwrap();
+                // Make the 10-11 frame a copy of the 08-09 one (same id).
+                let twin = s
+                    .update(&all[1].id, all[0].start, all[0].end, all[0].tags.clone())
+                    .unwrap();
+                assert_eq!(twin.id, all[0].id);
+                assert_eq!(starts(&*s, Query::default()), ["08", "08", "12"]);
+                s.delete(&twin.id).unwrap();
+                assert_eq!(starts(&*s, Query::default()), ["08", "12"]);
+                s.update(&twin.id, t("2026-11-30 14:00"), t("2026-11-30 15:00"), tags(&["a"]))
+                    .unwrap();
+                assert_eq!(starts(&*s, Query::default()), ["12", "14"]);
+            }
         }
     };
 }

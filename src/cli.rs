@@ -47,6 +47,23 @@ pub enum Commands {
         #[command(flatten)]
         range: Range,
     },
+    /// Correct a stored frame; what is not given stays as it is.
+    Edit {
+        /// Frame id from `rt log`, or a unique prefix of it.
+        id: String,
+        #[arg(value_parser = parse_date, short, long)]
+        start: Option<NaiveDateTime>,
+        #[arg(value_parser = parse_date, short, long)]
+        end: Option<NaiveDateTime>,
+        /// Replace the frame's tags by these.
+        #[arg(value_parser = parse_tags)]
+        tags: Vec<String>,
+    },
+    /// Remove a stored frame.
+    Delete {
+        /// Frame id from `rt log`, or a unique prefix of it.
+        id: String,
+    },
     /// Serve the configured store over HTTP (foreground).
     Server {
         /// Address to listen on (default: `[server] bind`, 127.0.0.1:7878).

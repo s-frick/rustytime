@@ -61,6 +61,13 @@ fn main() {
             let (from, to) = range.bounds();
             rtime::report(store, format, &tags, by, from, to)
         }
+        Commands::Edit {
+            id,
+            start,
+            end,
+            tags,
+        } => rtime::edit(store, &id, start, end, tags),
+        Commands::Delete { id } => rtime::delete(store, &id),
         Commands::Server { .. } | Commands::Version => unreachable!(),
     };
     match res {

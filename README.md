@@ -30,6 +30,7 @@ A constantly changing list of things that work or should work in future.
   - [x] csv log `rustytime log --format csv`
   - [x] yaml log `rustytime log --format yaml`
   - [x] filter by tags, time ranges
+- [x] Correct or remove frames `rt edit`, `rt delete`
 - [x] Aggregations
 - [x] Reports `rt report`
 - [x] Server mode `rt server` and `remote` store
@@ -168,6 +169,16 @@ Instead of `--from`/`--to` use exactly one of `--today`, `--yesterday`, `--week`
 
 ```shell
 rt log --last-week
+```
+
+### Edit and delete
+
+Correct a stored frame or remove it. The frame is named by its id from `rt log` (the first column of `--format pretty`); a unique prefix is enough. `edit` changes only what you give: `--start`, `--end` and/or tags, which replace the frame's tags. A corrected frame gets a new id.
+
+```shell
+rt log --today --format pretty
+rt edit 45284564 --end "17:30" +kunde +dev
+rt delete 45284564
 ```
 
 ### Report

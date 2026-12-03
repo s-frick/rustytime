@@ -44,6 +44,52 @@ pub fn status(store: &dyn Store) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// The stored frame whose id starts with `prefix`. Several matches are ambiguous
+/// unless they are identical frames (same id).
+// ponytail: loads all frames to resolve the prefix; add an id lookup to the Store if that gets slow.
+fn find(store: &dyn Store, prefix: &str) -> Result<Frame, StoreError> {
+    let mut xs = store.frames(&Query::default())?;
+    xs.retain(|f| f.id.starts_with(prefix));
+    match xs.as_slice() {
+        [] => Err(StoreError::NotFound),
+        [f, rest @ ..] if rest.iter().all(|g| g.id == f.id) => Ok(f.clone()),
+        _ => Err(StoreError::Backend(format!(
+            "Frame id {prefix} is ambiguous ({} frames).",
+            xs.len()
+        ))),
+    }
+}
+
+fn describe(f: &Frame) -> String {
+    format!("[{}] {} - {}", f.tags.join(" "), f.start, f.end)
+}
+
+/// `rt edit`: `None` / no tags keep the stored value.
+pub fn edit(
+    store: &dyn Store,
+    id: &str,
+    start: Option<NaiveDateTime>,
+    end: Option<NaiveDateTime>,
+    tags: Vec<Tag>,
+) -> Result<(), StoreError> {
+    let old = find(store, id)?;
+    let tags = if tags.is_empty() { old.tags } else { tags };
+    let new = store.update(
+        &old.id,
+        start.unwrap_or(old.start),
+        end.unwrap_or(old.end),
+        tags,
+    )?;
+    println!("Updated frame {}.", describe(&new));
+    Ok(())
+}
+
+pub fn delete(store: &dyn Store, id: &str) -> Result<(), StoreError> {
+    let old = find(store, id)?;
+    println!("Deleted frame {}.", describe(&store.delete(&old.id)?));
+    Ok(())
+}
+
 pub fn log(
     store: &dyn Store,
     format: Format,
@@ -73,7 +119,8 @@ fn log_pretty(xs: &[Frame]) {
     for f in xs {
         let mins = (f.end - f.start).num_minutes();
         println!(
-            "{} - {}  {:>3}h {:02}m  [{}]",
+            "{}  {} - {}  {:>3}h {:02}m  [{}]",
+            &f.id[..f.id.len().min(8)],
             f.start.format("%Y-%m-%d %H:%M"),
             f.end.format("%Y-%m-%d %H:%M"),
             mins / 60,
