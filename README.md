@@ -228,3 +228,19 @@ All routes need `Authorization: Bearer <token>` and speak JSON:
 Times are naive local times sent by the client; devices in different time zones are not normalized.
 
 To migrate, copy your `data/` directory (e.g. `~/.config/rustytime/data`) to the server.
+
+#### NixOS
+
+The flake has a module that runs `rt server` as a systemd service (user `rustytime`, `fs` store in `/var/lib/rustytime` unless you set another):
+
+```nix
+{
+  imports = [ inputs.rustytime.nixosModules.default ];
+
+  services.rustytime = {
+    enable = true;
+    settings.server.token = "$RT_TOKEN";              # settings = the config.toml
+    environmentFile = "/run/secrets/rustytime.env";   # RT_TOKEN=...
+  };
+}
+```
