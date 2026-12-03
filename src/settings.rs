@@ -33,6 +33,8 @@ pub enum StoreConfig {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<String>,
     },
+    /// `postgres://user:pass@host/db`; env vars are expanded (e.g. `$RT_PG_PASSWORD`).
+    Postgres { url: String },
 }
 
 /// `rt server` settings (`[server]`).
@@ -92,9 +94,9 @@ impl Settings {
             *t = expand(t)?;
         }
         match &mut s.store {
-            StoreConfig::Fs { path: Some(x) } | StoreConfig::Remote { token: Some(x), .. } => {
-                *x = expand(x)?
-            }
+            StoreConfig::Fs { path: Some(x) }
+            | StoreConfig::Remote { token: Some(x), .. }
+            | StoreConfig::Postgres { url: x } => *x = expand(x)?,
             _ => {}
         }
         Ok(s)

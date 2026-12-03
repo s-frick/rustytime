@@ -29,7 +29,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 /// Runs the contract against an adapter: one #[test] per contract case.
 macro_rules! contract {
-    ($adapter:ident, $make:expr) => {
+    ($adapter:ident, $make:expr $(, #[$m:meta])*) => {
         mod $adapter {
             use super::*;
 
@@ -39,6 +39,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn empty_store_has_nothing() {
                 let s = store();
                 assert_eq!(s.running().unwrap(), None);
@@ -46,6 +47,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn start_then_running() {
                 let s = store();
                 assert_eq!(
@@ -58,6 +60,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn stop_closes_and_stores_frame() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
@@ -71,6 +74,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn start_while_running_auto_stops_at_same_time() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
@@ -86,6 +90,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn stop_without_running_is_not_running() {
                 let s = store();
                 assert_eq!(s.stop(t("2026-11-30 08:00")), Err(StoreError::NotRunning));
@@ -93,6 +98,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn stop_before_start_changes_nothing() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
@@ -108,6 +114,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn start_before_running_start_changes_nothing() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
@@ -120,6 +127,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn zero_length_frame_is_allowed() {
                 let s = store();
                 s.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
@@ -152,11 +160,13 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn frames_are_sorted_by_start() {
                 assert_eq!(starts(&*seeded(), Query::default()), ["08", "10", "12"]);
             }
 
             #[test]
+            $(#[$m])*
             fn frames_filter_by_overlap() {
                 let s = seeded();
                 let q = |from: Option<&str>, to: Option<&str>| Query {
@@ -179,6 +189,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn frames_filter_by_tags_with_and() {
                 let s = seeded();
                 let q = |tg: &[&str]| Query {
@@ -191,6 +202,7 @@ macro_rules! contract {
             }
 
             #[test]
+            $(#[$m])*
             fn running_frame_is_not_in_frames() {
                 let s = seeded();
                 s.start(tags(&["a"]), t("2026-11-30 14:00")).unwrap();
@@ -203,6 +215,31 @@ macro_rules! contract {
 contract!(memory, || Box::new(MemoryStore::default()));
 contract!(fs, || Box::new(FsStore::new(temp_dir("contract"))));
 contract!(remote, || Box::new(remote_store("secret")));
+contract!(postgres, pg_store, #[ignore = "needs RT_TEST_PG_URL"]);
+
+/// PgStore in a fresh schema of the `RT_TEST_PG_URL` database.
+// ponytail: test schemas are never dropped; point RT_TEST_PG_URL at a throwaway DB.
+fn pg_store() -> Box<dyn Store> {
+    use ::postgres::{Config, NoTls};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let schema = format!(
+        "rt_test_{}_{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    );
+    let mut cfg: Config = std::env::var("RT_TEST_PG_URL")
+        .expect("RT_TEST_PG_URL")
+        .parse()
+        .unwrap();
+    cfg.connect(NoTls)
+        .unwrap()
+        .batch_execute(&format!(
+            "DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}"
+        ))
+        .unwrap();
+    cfg.options(&format!("-c search_path={schema}"));
+    Box::new(super::postgres::PgStore::connect(cfg).unwrap())
+}
 
 /// Fresh server (own MemoryStore, token "secret") and a client sending `token`.
 fn remote_store(token: &str) -> RemoteStore {
@@ -499,6 +536,22 @@ mod config {
         );
         assert!(
             toml::from_str::<Settings>("[store]\nkind = \"remote\"\n").is_err(),
+            "url is required"
+        );
+    }
+
+    #[test]
+    fn postgres_parses_with_url() {
+        use crate::settings::StoreConfig;
+        let s = settings("[store]\nkind = \"postgres\"\nurl = \"postgres://u@h/db\"\n");
+        assert_eq!(
+            s.store,
+            StoreConfig::Postgres {
+                url: "postgres://u@h/db".into()
+            }
+        );
+        assert!(
+            toml::from_str::<Settings>("[store]\nkind = \"postgres\"\n").is_err(),
             "url is required"
         );
     }

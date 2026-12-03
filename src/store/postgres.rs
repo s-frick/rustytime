@@ -1,0 +1,163 @@
+//! Store in PostgreSQL: tables `rt_frames` and `rt_running` (at most one row),
+//! created on connect. `start`/`stop` run in one transaction each.
+// ponytail: NoTls only; fine for a Postgres on the same host, add postgres-native-tls for remote DBs.
+
+use super::{Query, Store, StoreError};
+use crate::frame::{Frame, Running, Tag};
+use chrono::{NaiveDateTime, SubsecRound};
+use postgres::{Client, Config, NoTls, Transaction};
+use std::sync::Mutex;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS rt_frames (
+    id text NOT NULL,
+    start timestamp NOT NULL,
+    "end" timestamp NOT NULL,
+    tags text[] NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rt_running (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    tags text[] NOT NULL,
+    start timestamp NOT NULL
+);
+"#;
+
+pub struct PgStore {
+    cfg: Config,
+    client: Mutex<Client>,
+}
+
+fn backend(e: postgres::Error) -> StoreError {
+    // Display of a server-side error is just "db error"; show the server's message.
+    match e.as_db_error() {
+        Some(db) => StoreError::Backend(format!("postgres: {db}")),
+        None => StoreError::Backend(format!("postgres: {e}")),
+    }
+}
+
+/// Postgres keeps microseconds; truncate up front so frames (and their ids) round-trip.
+fn micros(t: NaiveDateTime) -> NaiveDateTime {
+    t.trunc_subsecs(6)
+}
+
+impl PgStore {
+    /// `url`: `postgres://user:pass@host/db` or `host=… user=… dbname=…`.
+    pub fn new(url: &str) -> Result<Self, StoreError> {
+        Self::connect(url.parse().map_err(backend)?)
+    }
+
+    pub fn connect(cfg: Config) -> Result<Self, StoreError> {
+        let mut client = cfg.connect(NoTls).map_err(backend)?;
+        client.batch_execute(SCHEMA).map_err(backend)?;
+        Ok(Self {
+            cfg,
+            client: Mutex::new(client),
+        })
+    }
+
+    /// Runs `f` in a transaction; any error rolls back. If the connection turns out dead
+    /// (long-running `rt server` vs. DB restart), reconnects and retries once.
+    // ponytail: a commit whose ack got lost is retried too (start → extra zero-length frame); rare, needs idempotency keys to fix.
+    fn tx<T>(
+        &self,
+        f: impl Fn(&mut Transaction) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        let mut c = self.client.lock().unwrap_or_else(|e| e.into_inner());
+        match run(&mut c, &f) {
+            Err(_) if c.is_closed() => {
+                *c = self.cfg.connect(NoTls).map_err(backend)?;
+                run(&mut c, &f)
+            }
+            r => r,
+        }
+    }
+}
+
+fn run<T>(
+    c: &mut Client,
+    f: &impl Fn(&mut Transaction) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let mut tx = c.transaction().map_err(backend)?;
+    let r = f(&mut tx)?;
+    tx.commit().map_err(backend)?;
+    Ok(r)
+}
+
+/// Removes the running frame (if any) and stores it closed at `at`.
+fn close(tx: &mut Transaction, at: NaiveDateTime) -> Result<Option<Frame>, StoreError> {
+    let Some(row) = tx
+        .query_opt("DELETE FROM rt_running RETURNING tags, start", &[])
+        .map_err(backend)?
+    else {
+        return Ok(None);
+    };
+    let f = Frame::close(
+        &Running {
+            tags: row.get(0),
+            start: row.get(1),
+        },
+        at,
+    )?;
+    tx.execute(
+        r#"INSERT INTO rt_frames (id, start, "end", tags) VALUES ($1, $2, $3, $4)"#,
+        &[&f.id, &f.start, &f.end, &f.tags],
+    )
+    .map_err(backend)?;
+    Ok(Some(f))
+}
+
+impl Store for PgStore {
+    fn running(&self) -> Result<Option<Running>, StoreError> {
+        self.tx(|tx| {
+            Ok(tx
+                .query_opt("SELECT tags, start FROM rt_running", &[])
+                .map_err(backend)?
+                .map(|r| Running {
+                    tags: r.get(0),
+                    start: r.get(1),
+                }))
+        })
+    }
+
+    fn start(&self, tags: Vec<Tag>, at: NaiveDateTime) -> Result<Option<Frame>, StoreError> {
+        let at = micros(at);
+        self.tx(|tx| {
+            let closed = close(tx, at)?;
+            tx.execute(
+                "INSERT INTO rt_running (tags, start) VALUES ($1, $2)",
+                &[&tags, &at],
+            )
+            .map_err(backend)?;
+            Ok(closed)
+        })
+    }
+
+    fn stop(&self, at: NaiveDateTime) -> Result<Frame, StoreError> {
+        let at = micros(at);
+        self.tx(|tx| close(tx, at)?.ok_or(StoreError::NotRunning))
+    }
+
+    fn frames(&self, q: &Query) -> Result<Vec<Frame>, StoreError> {
+        self.tx(|tx| {
+            let rows = tx
+                .query(
+                    r#"SELECT id, start, "end", tags FROM rt_frames
+                       WHERE ($1::timestamp IS NULL OR "end" > $1)
+                         AND ($2::timestamp IS NULL OR start < $2)
+                         AND tags @> $3
+                       ORDER BY start"#,
+                    &[&q.from, &q.to, &q.tags],
+                )
+                .map_err(backend)?;
+            Ok(rows
+                .iter()
+                .map(|r| Frame {
+                    id: r.get(0),
+                    start: r.get(1),
+                    end: r.get(2),
+                    tags: r.get(3),
+                })
+                .collect())
+        })
+    }
+}

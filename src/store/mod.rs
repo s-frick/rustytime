@@ -1,5 +1,5 @@
 //! The Store seam: where Frames and the Running frame live (see CONTEXT.md).
-//! Adapters: `fs` (default), `remote` (client of `rt server`), `memory` (tests). Callers pass all times; a Store never reads the clock.
+//! Adapters: `fs` (default), `remote` (client of `rt server`), `postgres`, `memory` (tests). Callers pass all times; a Store never reads the clock.
 
 use crate::frame::{Frame, Running, Tag};
 use chrono::NaiveDateTime;
@@ -9,6 +9,7 @@ use std::fmt;
 pub mod fs;
 #[cfg(test)]
 pub mod memory;
+pub mod postgres;
 pub mod remote;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,9 @@ pub fn open(s: &crate::settings::Settings) -> Result<Box<dyn Store>, StoreError>
         ))),
         crate::settings::StoreConfig::Remote { url, token } => {
             Ok(Box::new(remote::RemoteStore::new(url, token.clone())))
+        }
+        crate::settings::StoreConfig::Postgres { url } => {
+            Ok(Box::new(postgres::PgStore::new(url)?))
         }
     }
 }

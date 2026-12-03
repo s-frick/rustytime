@@ -16,6 +16,6 @@
 
 **Store**: where Frames and the Running frame live, for exactly one user. The seam between the commands and persistence; the interface is `running`, `start`, `stop`, `frames`. Never reads the clock: callers pass the time.
 
-**Adapter** (of the Store): one way of persisting: `fs` (JSON files, default), `remote` (client of `rt server`), `memory` (tests only); planned: `postgres`, `sqlite`, `git`.
+**Adapter** (of the Store): one way of persisting: `fs` (JSON files, default), `remote` (client of `rt server`), `postgres`, `memory` (tests only); planned: `sqlite`, `git`.
 
 **Server** (`rt server`): serves one Store for one user over HTTP, so several devices share it through the `remote` adapter. Times are naive local times supplied by the client; tracking from devices in different time zones is not normalized.

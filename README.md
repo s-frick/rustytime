@@ -44,8 +44,16 @@ The config lives in `~/.config/rustytime/config/config.toml` and is created on f
 
 ```toml
 [store]
-kind = "fs"            # JSON files under <path>/data; or "remote", see Server mode
+kind = "fs"            # JSON files under <path>/data; or "postgres", or "remote" (see Server mode)
 path = "~/timetracking" # optional, default ~/.config/rustytime; ~ and $VARS are expanded
+```
+
+To store frames in PostgreSQL (e.g. on the server), use a `postgres` store. Tables `rt_frames` and `rt_running` are created on first connect; the connection is unencrypted, so keep the database on the same host or a private network.
+
+```toml
+[store]
+kind = "postgres"
+url = "postgres://rt:$RT_PG_PASSWORD@localhost/rt"   # $VARS are expanded
 ```
 
 Environment overrides (empty counts as unset):
@@ -53,7 +61,7 @@ Environment overrides (empty counts as unset):
 - `RT_CONFIG=/path/config.toml` reads (and on first run creates) that file instead.
 - `RT_DATA=/path` forces an `fs` store at that path (frames under `/path/data`), whatever `[store]` says.
 
-`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `postgres`, `sqlite`, `git`.
+`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `sqlite`, `git`.
 
 ## Usage
 
