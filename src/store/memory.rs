@@ -42,4 +42,24 @@ impl Store for MemoryStore {
         xs.sort_by_key(|f| f.start);
         Ok(xs)
     }
+
+    fn update(
+        &self,
+        id: &str,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        tags: Vec<Tag>,
+    ) -> Result<Frame, StoreError> {
+        let mut g = self.0.lock().unwrap();
+        let i = super::position(&g.0, id)?;
+        let f = Frame::close(&Running { tags, start }, end)?;
+        g.0[i] = f.clone();
+        Ok(f)
+    }
+
+    fn delete(&self, id: &str) -> Result<Frame, StoreError> {
+        let mut g = self.0.lock().unwrap();
+        let i = super::position(&g.0, id)?;
+        Ok(g.0.remove(i))
+    }
 }

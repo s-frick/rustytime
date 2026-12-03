@@ -160,4 +160,53 @@ impl Store for PgStore {
                 .collect())
         })
     }
+
+    fn update(
+        &self,
+        id: &str,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        tags: Vec<Tag>,
+    ) -> Result<Frame, StoreError> {
+        let f = Frame::close(
+            &Running {
+                tags,
+                start: micros(start),
+            },
+            micros(end),
+        )?;
+        self.tx(|tx| {
+            let n = tx
+                .execute(
+                    r#"UPDATE rt_frames SET id = $2, start = $3, "end" = $4, tags = $5
+                       WHERE ctid = (SELECT ctid FROM rt_frames WHERE id = $1 LIMIT 1)"#,
+                    &[&id, &f.id, &f.start, &f.end, &f.tags],
+                )
+                .map_err(backend)?;
+            if n == 0 {
+                return Err(StoreError::NotFound);
+            }
+            Ok(f.clone())
+        })
+    }
+
+    fn delete(&self, id: &str) -> Result<Frame, StoreError> {
+        self.tx(|tx| {
+            let row = tx
+                .query_opt(
+                    r#"DELETE FROM rt_frames
+                       WHERE ctid = (SELECT ctid FROM rt_frames WHERE id = $1 LIMIT 1)
+                       RETURNING id, start, "end", tags"#,
+                    &[&id],
+                )
+                .map_err(backend)?
+                .ok_or(StoreError::NotFound)?;
+            Ok(Frame {
+                id: row.get(0),
+                start: row.get(1),
+                end: row.get(2),
+                tags: row.get(3),
+            })
+        })
+    }
 }

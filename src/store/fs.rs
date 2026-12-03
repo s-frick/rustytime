@@ -84,6 +84,28 @@ impl Store for FsStore {
         xs.sort_by_key(|f| f.start);
         Ok(xs)
     }
+
+    fn update(
+        &self,
+        id: &str,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        tags: Vec<Tag>,
+    ) -> Result<Frame, StoreError> {
+        let mut frames = self.all_frames()?;
+        let i = super::position(&frames, id)?;
+        let f = Frame::close(&Running { tags, start }, end)?;
+        frames[i] = f.clone();
+        write(&self.frames, &frames)?;
+        Ok(f)
+    }
+
+    fn delete(&self, id: &str) -> Result<Frame, StoreError> {
+        let mut frames = self.all_frames()?;
+        let f = frames.remove(super::position(&frames, id)?);
+        write(&self.frames, &frames)?;
+        Ok(f)
+    }
 }
 
 fn backend(action: &str, path: &Path, e: impl std::fmt::Display) -> StoreError {

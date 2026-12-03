@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#151311">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <title>rustytime</title>
 <style>
 :root{--bg:#151311;--surface:#1F1C19;--line:#35302B;--hair:#2A2622;--text:#F0EBE5;--muted:#A89F96;--accent:#E8703A;--on-accent:#1A0E07;--tint:#2A1C14;--chip:#2E2925;
@@ -69,8 +72,8 @@ input.opt{font:16px var(--mono);width:100%}
 .out{display:flex;flex-direction:column;gap:6px}
 .group{display:flex;align-items:center;justify-content:space-between;height:28px;font-size:13px;font-weight:600;color:var(--muted)}
 .group span:last-child{font:400 13px var(--mono)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;border-top:1px solid var(--hair);font:14px var(--mono)}
-.row div{display:flex;flex-direction:column;gap:2px;min-width:0}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:52px;padding:0;background:none;border:0;border-top:1px solid var(--hair);font:14px var(--mono);text-align:left}
+.row>span{display:flex;flex-direction:column;gap:2px;min-width:0}
 .row small{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .row b,.bar b{flex:none;white-space:nowrap}
 .bar{display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:44px;font:14px var(--mono)}
@@ -88,6 +91,12 @@ nav{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:480px;display
 nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11px;font-weight:600;text-decoration:none;color:var(--muted)}
 nav a[aria-current]{color:var(--accent)}
 #toast{position:fixed;left:16px;right:16px;bottom:calc(80px + env(safe-area-inset-bottom));max-width:448px;margin:0 auto;padding:12px 16px;border-radius:12px;background:var(--text);color:var(--bg);font-size:14px;font-weight:600}
+dialog{width:min(440px,calc(100% - 32px));padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--text)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+#editform{gap:16px}
+.danger{color:#FF7A6B}
+#e-err:empty{display:none}
+#e-err{color:#FF7A6B}
 </style>
 </head>
 <body>
@@ -191,6 +200,17 @@ nav a[aria-current]{color:var(--accent)}
 <a href="#report"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Report</a>
 </nav>
 <div id="toast" role="alert" hidden></div>
+<dialog id="edit" aria-labelledby="edit-title">
+<form id="editform" class="view">
+<h1 id="edit-title">Eintrag bearbeiten</h1>
+<label class="field"><span class="label">Start</span><input type="datetime-local" class="opt" id="e-start" required></label>
+<label class="field"><span class="label">Ende</span><input type="datetime-local" class="opt" id="e-end" required></label>
+<label class="field"><span class="label">Tags</span><input type="text" class="opt" id="e-tags" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></label>
+<span class="hint" id="e-err" role="alert"></span>
+<button type="submit" class="cta">Speichern</button>
+<div class="two"><button type="button" class="ghost" id="e-cancel">Abbrechen</button><button type="button" class="ghost danger" id="e-del">Löschen</button></div>
+</form>
+</dialog>
 </div>
 <script>
 'use strict';
@@ -222,18 +242,19 @@ function toast(msg) {
 }
 const run = fn => Promise.resolve().then(fn).catch(e => toast(e.message));
 
-async function api(path, body) {
+async function api(path, body, method) {
   const token = localStorage.getItem('rt_token');
   const headers = {};
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body) headers['Content-Type'] = 'application/json';
-  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body && JSON.stringify(body) });
+  const r = await fetch(path, { method: method || (body ? 'POST' : 'GET'), headers, body: body && JSON.stringify(body) });
   const j = await r.json().catch(() => null);
   if (r.ok) return j;
   if (r.status === 401) {
     location.hash = '#settings';
     throw new Error('Token fehlt oder ist falsch.');
   }
+  if (j === 'NotFound') throw new Error('Den Eintrag gibt es nicht mehr.');
   if (j === 'NotRunning') throw new Error('Kein Frame läuft.');
   if (j && j.StopBeforeStart) throw new Error('Die Zeit liegt vor dem Start des laufenden Frames.');
   throw new Error((j && (j.error || j.Backend)) || `Fehler ${r.status}`);
@@ -419,13 +440,54 @@ function renderLog() {
     const name = new Date(k + 'T00:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
     out.push(group(name, hm(fs.reduce((a, f) => a + mins(f), 0))));
     for (const f of fs) {
-      out.push(h('div', { class: 'row' },
-        h('div', {}, h('span', {}, `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`), h('small', {}, f.tags.join(' '))),
+      out.push(h('button', { type: 'button', class: 'row', title: 'Bearbeiten', onclick: () => openEdit(f) },
+        h('span', {}, h('span', {}, `${f.start.slice(11, 16)} – ${f.end.slice(11, 16)}`), h('small', {}, f.tags.join(' '))),
         h('b', {}, hm(mins(f)))));
     }
   }
   $('#out').replaceChildren(...(out.length ? out : [empty()]));
 }
+
+// ---- Edit or delete a log entry ----
+let editing = null;
+
+function armDelete(on) {
+  $('#e-del').textContent = on ? 'Wirklich löschen?' : 'Löschen';
+  $('#e-del').dataset.armed = on ? '1' : '';
+}
+
+function openEdit(f) {
+  editing = f;
+  $('#e-start').value = f.start.slice(0, 16);
+  $('#e-end').value = f.end.slice(0, 16);
+  $('#e-tags').value = f.tags.join(' ');
+  $('#e-err').textContent = '';
+  armDelete(false);
+  $('#edit').showModal();
+}
+
+/// The picker works in minutes: an untouched time keeps its stored seconds.
+const edited = (id, orig) => ($(id).value === orig.slice(0, 16) ? orig : $(id).value + ':00');
+
+/// Errors show inside the dialog: the toast would sit behind it.
+const editRun = fn => Promise.resolve().then(fn).then(
+  () => { $('#edit').close(); run(loadData); },
+  e => { $('#e-err').textContent = e.message; armDelete(false); });
+
+$('#editform').addEventListener('submit', e => {
+  e.preventDefault();
+  editRun(async () => {
+    const start = edited('#e-start', editing.start), end = edited('#e-end', editing.end), tags = splitTags($('#e-tags').value);
+    if (!tags.length) throw new Error('Mindestens ein Tag ist nötig.');
+    if (end < start) throw new Error('Das Ende liegt vor dem Start.');
+    await api('/v1/frames/' + editing.id, { start, end, tags }, 'PUT');
+  });
+});
+$('#e-del').addEventListener('click', () => {
+  if (!$('#e-del').dataset.armed) return armDelete(true); // second tap deletes
+  editRun(() => api('/v1/frames/' + editing.id, null, 'DELETE'));
+});
+$('#e-cancel').addEventListener('click', () => $('#edit').close());
 
 /// Rows from /v1/report: per period its combos then a total; with `by` a grand total last.
 function renderReport() {
@@ -505,6 +567,7 @@ $('#forget').addEventListener('click', () => { localStorage.removeItem('rt_token
 function route() {
   view = { '#log': 'log', '#report': 'report', '#settings': 'settings' }[location.hash] || 'tracker';
   const data_ = view === 'log' || view === 'report';
+  $('#edit').close();
   $('#v-tracker').hidden = view !== 'tracker';
   $('#v-data').hidden = !data_;
   $('#v-settings').hidden = view !== 'settings';

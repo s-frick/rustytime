@@ -208,6 +208,53 @@ macro_rules! contract {
                 s.start(tags(&["a"]), t("2026-11-30 14:00")).unwrap();
                 assert_eq!(s.frames(&Query::default()).unwrap().len(), 3);
             }
+
+            #[test]
+            $(#[$m])*
+            fn update_replaces_one_frame() {
+                let s = seeded();
+                let old = s.frames(&Query::default()).unwrap().remove(0);
+                let new = s
+                    .update(&old.id, t("2026-11-30 07:00"), t("2026-11-30 09:15"), tags(&["c"]))
+                    .unwrap();
+                assert_eq!(
+                    new,
+                    Frame::new(t("2026-11-30 07:00"), t("2026-11-30 09:15"), tags(&["c"]))
+                );
+                let all = s.frames(&Query::default()).unwrap();
+                assert_eq!(all.len(), 3);
+                assert_eq!(all[0], new);
+                assert_eq!(starts(&*s, Query::default()), ["07", "10", "12"]);
+            }
+
+            #[test]
+            $(#[$m])*
+            fn update_with_end_before_start_changes_nothing() {
+                let s = seeded();
+                let before = s.frames(&Query::default()).unwrap();
+                let r = s.update(&before[0].id, t("2026-11-30 09:00"), t("2026-11-30 08:00"), tags(&["a"]));
+                assert!(matches!(r, Err(StoreError::StopBeforeStart { .. })), "{r:?}");
+                assert_eq!(s.frames(&Query::default()).unwrap(), before);
+            }
+
+            #[test]
+            $(#[$m])*
+            fn delete_removes_one_frame() {
+                let s = seeded();
+                let old = s.frames(&Query::default()).unwrap().remove(1);
+                assert_eq!(s.delete(&old.id).unwrap(), old);
+                assert_eq!(starts(&*s, Query::default()), ["08", "12"]);
+            }
+
+            #[test]
+            $(#[$m])*
+            fn unknown_id_is_not_found() {
+                let s = seeded();
+                let r = s.update("nope", t("2026-11-30 08:00"), t("2026-11-30 09:00"), tags(&["a"]));
+                assert_eq!(r, Err(StoreError::NotFound));
+                assert_eq!(s.delete("nope"), Err(StoreError::NotFound));
+                assert_eq!(s.frames(&Query::default()).unwrap().len(), 3);
+            }
         }
     };
 }

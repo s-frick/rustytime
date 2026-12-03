@@ -49,6 +49,8 @@ pub enum StoreError {
         start: NaiveDateTime,
         end: NaiveDateTime,
     },
+    /// `update`/`delete` of a frame id that is not stored.
+    NotFound,
     /// Stored data exists but can't be understood (`what` names it, e.g. a file path).
     Corrupt { what: String, detail: String },
     /// Anything else the backend reports (I/O, SQL, HTTP).
@@ -62,6 +64,7 @@ impl fmt::Display for StoreError {
             StoreError::StopBeforeStart { start, end } => {
                 write!(f, "Stop time {} is before start time {}.", end, start)
             }
+            StoreError::NotFound => write!(f, "No such frame."),
             StoreError::Corrupt { what, detail } => {
                 write!(f, "Failed parsing {}: {}", what, detail)
             }
@@ -87,4 +90,26 @@ pub trait Store: Send + Sync {
 
     /// Stored frames matching `q`, sorted by start.
     fn frames(&self, q: &Query) -> Result<Vec<Frame>, StoreError>;
+
+    /// Atomically replaces the stored frame `id` by one with these values (and so a new id).
+    /// `NotFound` / `StopBeforeStart` (`end` before `start`) leave everything unchanged.
+    fn update(
+        &self,
+        id: &str,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        tags: Vec<Tag>,
+    ) -> Result<Frame, StoreError>;
+
+    /// Removes the stored frame `id` and returns it. `NotFound` leaves everything unchanged.
+    /// Of several identical frames (same id) only one is updated or removed.
+    fn delete(&self, id: &str) -> Result<Frame, StoreError>;
+}
+
+/// Index of the stored frame `id` (fs and memory adapters).
+fn position(frames: &[Frame], id: &str) -> Result<usize, StoreError> {
+    frames
+        .iter()
+        .position(|f| f.id == id)
+        .ok_or(StoreError::NotFound)
 }

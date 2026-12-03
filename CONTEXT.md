@@ -14,7 +14,7 @@
 
 **Period**: a calendar day, ISO week (Mon–Sun, `2026-W49`) or calendar month a report groups by.
 
-**Store**: where Frames and the Running frame live, for exactly one user. The seam between the commands and persistence; the interface is `running`, `start`, `stop`, `frames`. Never reads the clock: callers pass the time.
+**Store**: where Frames and the Running frame live, for exactly one user. The seam between the commands and persistence; the interface is `running`, `start`, `stop`, `frames`, `update`, `delete`. Never reads the clock: callers pass the time.
 
 **Adapter** (of the Store): one way of persisting: `fs` (JSON files, default), `remote` (client of `rt server`), `postgres`, `memory` (tests only); planned: `sqlite`, `git`.
 

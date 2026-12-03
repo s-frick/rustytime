@@ -162,6 +162,16 @@ fn web_app_is_served_without_token() {
     assert!(r.headers().contains_key("content-security-policy"));
     let body = r.body_mut().read_to_string().unwrap();
     assert!(body.contains("<title>rustytime</title>"), "{body}");
+    // What installing it to a home screen needs.
+    let mut m = ureq::get(format!("http://{addr}/manifest.webmanifest"))
+        .call()
+        .unwrap();
+    let m: serde_json::Value = m.body_mut().read_json().unwrap();
+    for icon in m["icons"].as_array().unwrap() {
+        let src = icon["src"].as_str().unwrap();
+        let r = ureq::get(format!("http://{addr}{src}")).call().unwrap();
+        assert_eq!(r.headers()["content-type"], "image/png", "{src}");
+    }
     // The API behind it still needs the token.
     let api = ureq::get(format!("http://{addr}/v1/running")).call();
     assert!(matches!(api, Err(ureq::Error::StatusCode(401))), "{api:?}");

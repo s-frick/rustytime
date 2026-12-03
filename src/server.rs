@@ -4,9 +4,10 @@
 //! All routes under `/v1`, `Authorization: Bearer <token>`:
 //! `GET running` → `Running|null`, `POST start {tags,at}` → `Frame|null`,
 //! `POST stop {at}` → `Frame`, `GET frames?from=&to=&tag=a&tag=b` → `[Frame]`,
+//! `PUT frames/<id> {start,end,tags}` → the new `Frame`, `DELETE frames/<id>` → the removed `Frame`,
 //! `GET report?from=&to=&tag=&by=day|week|month` → the rows of `rt report --format json`.
-//! `GET /` (no token) is the web app, a client of these routes.
-//! Errors: serialized `StoreError`; 409 NotRunning/StopBeforeStart, 500 Corrupt/Backend,
+//! `GET /` (no token) is the web app, a client of these routes; its manifest and icons are served the same way.
+//! Errors: serialized `StoreError`; 404 NotFound, 409 NotRunning/StopBeforeStart, 500 Corrupt/Backend,
 //! 401 bad token, 404 unknown route, 400 bad body/query.
 
 use crate::cli::By;
@@ -38,6 +39,16 @@ struct StartBody {
 struct StopBody {
     at: NaiveDateTime,
 }
+
+#[derive(Deserialize)]
+struct FrameBody {
+    start: NaiveDateTime,
+    end: NaiveDateTime,
+    tags: Vec<String>,
+}
+
+/// Prefix of the routes addressing one frame by id.
+const FRAME: &str = "/v1/frames/";
 
 /// (status, JSON body).
 pub fn handle(store: &dyn Store, token: Option<&str>, req: &Request) -> (u16, Vec<u8>) {
@@ -74,6 +85,11 @@ pub fn handle(store: &dyn Store, token: Option<&str>, req: &Request) -> (u16, Ve
                 Err(e) => error(400, e),
             }
         }
+        ("PUT", p) if p.starts_with(FRAME) => match serde_json::from_slice::<FrameBody>(req.body) {
+            Ok(b) => reply(store.update(&p[FRAME.len()..], b.start, b.end, b.tags)),
+            Err(e) => error(400, e),
+        },
+        ("DELETE", p) if p.starts_with(FRAME) => reply(store.delete(&p[FRAME.len()..])),
         _ => error(404, "not found"),
     }
 }
@@ -85,8 +101,22 @@ pub fn page() -> Vec<u8> {
         .into_bytes()
 }
 
+/// What `GET path` serves without a token: the page and what installing it to a home screen needs.
+pub fn asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
+    Some(match path {
+        "/" => ("text/html; charset=utf-8", page()),
+        "/manifest.webmanifest" => (
+            "application/manifest+json",
+            include_bytes!("web/manifest.webmanifest").to_vec(),
+        ),
+        "/icon-192.png" => ("image/png", include_bytes!("web/icon-192.png").to_vec()),
+        "/icon-512.png" => ("image/png", include_bytes!("web/icon-512.png").to_vec()),
+        _ => return None,
+    })
+}
+
 /// The page may only talk to this server: no third-party scripts, styles or requests.
-const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; manifest-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 /// `by=day|week|month` of a report query; absent means one total period.
 fn parse_by(q: &str) -> Result<Option<By>, String> {
@@ -101,6 +131,7 @@ fn reply<T: Serialize>(r: Result<T, StoreError>) -> (u16, Vec<u8>) {
         Ok(v) => (200, serde_json::to_vec(&v).unwrap()),
         Err(e) => {
             let code = match e {
+                StoreError::NotFound => 404,
                 StoreError::NotRunning | StoreError::StopBeforeStart { .. } => 409,
                 StoreError::Corrupt { .. } | StoreError::Backend(_) => 500,
             };
@@ -186,33 +217,36 @@ pub fn spawn(
             let mut body = Vec::new();
             let url = r.url().to_string();
             let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-            let is_page = r.method() == &tiny_http::Method::Get && path == "/";
+            let asset = (r.method() == &tiny_http::Method::Get)
+                .then(|| asset(path))
+                .flatten();
+            let ctype = asset.as_ref().map_or("application/json", |a| a.0);
             // Cap before auth: unauthenticated clients must not exhaust memory.
             let (code, out) = match r.as_reader().take(1 << 20).read_to_end(&mut body) {
                 Err(e) => error(400, e),
-                Ok(_) if is_page => (200, page()),
-                Ok(_) => {
-                    let auth = r.headers().iter().find(|h| h.field.equiv("Authorization"));
-                    let req = Request {
-                        method: r.method().as_str(),
-                        path,
-                        query,
-                        authorization: auth.map(|h| h.value.as_str()),
-                        body: &body,
-                    };
-                    let store = store.lock().unwrap_or_else(|e| e.into_inner());
-                    handle(store.as_ref(), token.as_deref(), &req)
-                }
+                Ok(_) => match asset {
+                    Some((_, bytes)) => (200, bytes),
+                    None => {
+                        let auth = r.headers().iter().find(|h| h.field.equiv("Authorization"));
+                        let req = Request {
+                            method: r.method().as_str(),
+                            path,
+                            query,
+                            authorization: auth.map(|h| h.value.as_str()),
+                            body: &body,
+                        };
+                        let store = store.lock().unwrap_or_else(|e| e.into_inner());
+                        handle(store.as_ref(), token.as_deref(), &req)
+                    }
+                },
             };
             eprintln!("{} {path} {code}", r.method());
             let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k, v).unwrap();
             let resp = tiny_http::Response::from_data(out).with_status_code(code);
-            let _ = r.respond(if is_page {
-                resp.with_header(header("Content-Type", "text/html; charset=utf-8"))
-                    .with_header(header("Content-Security-Policy", PAGE_CSP))
-            } else {
-                resp.with_header(header("Content-Type", "application/json"))
-            });
+            let _ = r.respond(
+                resp.with_header(header("Content-Type", ctype))
+                    .with_header(header("Content-Security-Policy", PAGE_CSP)),
+            );
         }
     });
     Ok(addr)

@@ -1,3 +1,5 @@
+| PUT | `/v1/frames/<id>` | `{"start": "2026-11-30T08:00:00", "end": "2026-11-30T09:00:00", "tags": [..]}` | the corrected frame (it gets a new id) |
+| DELETE | `/v1/frames/<id>` | | the removed frame |
 ## Rusty Time - A simple time tracking tool
 
 A cli(maybe later more) to easily track your project times right in your terminal. This project is in a very early stage, things may change quickly.
@@ -31,7 +33,7 @@ A constantly changing list of things that work or should work in future.
 - [x] Aggregations
 - [x] Reports `rt report`
 - [x] Server mode `rt server` and `remote` store
-- [x] Web app served by `rt server` (start/stop, status, log, report), made for phones
+- [x] Web app served by `rt server` (start/stop, status, log with edit/delete, report), installable on phones
 
 ## Install
 
@@ -231,7 +233,9 @@ Times are naive local times sent by the client; devices in different time zones 
 
 #### Web app
 
-Open the server's address in a browser (e.g. `http://127.0.0.1:7878/`) to track from your phone: start/stop with tags and an optional time, status, log and report with the same range and tag filters as the CLI, and JSON/CSV/YAML export. Tags are entered without the `+`. `GET /` itself needs no token (the page holds no data); enter the `[server] token` under settings, it is kept in that browser's local storage. Use it over TLS or Tailscale like the rest of the API.
+Open the server's address in a browser (e.g. `http://127.0.0.1:7878/`) to track from your phone: start/stop with tags and an optional time, status, log and report with the same range and tag filters as the CLI, and JSON/CSV/YAML export. Tap a log entry to correct its times or tags, or to delete it. Tags are entered without the `+`. `GET /` itself needs no token (the page holds no data); enter the `[server] token` under settings, it is kept in that browser's local storage. Use it over TLS or Tailscale like the rest of the API.
+
+The page can be installed to the home screen ("Install app" in Chrome, "Add to Home Screen" in Safari) and then opens like an app. Browsers only offer that over HTTPS (or on `localhost`), e.g. behind a reverse proxy or `tailscale serve`.
 
 To migrate, copy your `data/` directory (e.g. `~/.config/rustytime/data`) to the server.
 

@@ -101,4 +101,24 @@ impl Store for RemoteStore {
         query.extend(q.to.map(|t| ("to", ts(t))));
         self.get("/v1/frames", &query)
     }
+
+    fn update(
+        &self,
+        id: &str,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+        tags: Vec<Tag>,
+    ) -> Result<Frame, StoreError> {
+        self.parse(
+            self.auth(self.agent.put(format!("{}/v1/frames/{id}", self.url)))
+                .send_json(json!({ "start": start, "end": end, "tags": tags })),
+        )
+    }
+
+    fn delete(&self, id: &str) -> Result<Frame, StoreError> {
+        self.parse(
+            self.auth(self.agent.delete(format!("{}/v1/frames/{id}", self.url)))
+                .call(),
+        )
+    }
 }
