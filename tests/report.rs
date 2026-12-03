@@ -30,7 +30,7 @@ fn run(name: &str, frames: &[F], running: Option<F>, args: &[&str]) -> Output {
     }
     let out = Command::new(env!("CARGO_BIN_EXE_rt"))
         .args(args)
-        .env("HOME", &home)
+        .env("HOME", &home).env_remove("RT_CONFIG").env_remove("RT_DATA")
         .output()
         .unwrap();
     let _ = std::fs::remove_dir_all(&home);

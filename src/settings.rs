@@ -67,13 +67,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Reads `$RT_CONFIG` (default `~/.config/rustytime/config/config.toml`), creating it if missing.
+    /// `$RT_DATA` forces an `fs` store at that path.
     pub fn new() -> Result<Self, ConfigError> {
-        let home = expand("~/.config/rustytime")?;
-        let dir = format!("{home}/config");
-        let path = format!("{dir}/config.toml");
+        let path = expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))?;
         if !Path::new(&path).exists() {
-            create_config(&dir, &path)
-                .map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
+            create_config(&path).map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
         }
 
         let mut s: Self = Config::builder()
@@ -81,6 +80,9 @@ impl Settings {
             .build()?
             .try_deserialize()?;
         s.rustytime.home = expand(&s.rustytime.home)?;
+        if let Some(p) = env("RT_DATA") {
+            s.store = StoreConfig::Fs { path: Some(p) };
+        }
         if let Some(t) = &mut s.server.token {
             *t = expand(t)?;
         }
@@ -99,8 +101,15 @@ fn expand(s: &str) -> Result<String, ConfigError> {
         .map_err(|e| ConfigError::Message(e.to_string()))
 }
 
-fn create_config(dir: &str, path: &str) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
+/// Set and non-empty.
+fn env(key: &str) -> Option<String> {
+    std::env::var(key).ok().filter(|v| !v.is_empty())
+}
+
+fn create_config(path: &str) -> io::Result<()> {
+    if let Some(dir) = Path::new(path).parent() {
+        fs::create_dir_all(dir)?;
+    }
     let toml = toml::to_string_pretty(&Settings::default()).map_err(io::Error::other)?;
     fs::write(path, toml)
 }
@@ -120,6 +129,8 @@ mod tests {
         fs::create_dir_all(&home).unwrap();
         let old = std::env::var_os("HOME");
         std::env::set_var("HOME", &home);
+        std::env::remove_var("RT_CONFIG");
+        std::env::remove_var("RT_DATA");
         f(&home);
         match old {
             Some(v) => std::env::set_var("HOME", v),
@@ -251,6 +262,37 @@ mod tests {
             let s = s.unwrap();
             assert_eq!(s.store, StoreConfig::Remote { url: "http://h:1".into(), token: Some("t0k".into()) });
             assert_eq!(s.server.token.as_deref(), Some("t0k"));
+        });
+    }
+
+    #[test]
+    fn rt_config_selects_and_creates_config_file() {
+        with_home("rt-config", |home| {
+            let path = home.join("elsewhere/rt.toml");
+            std::env::set_var("RT_CONFIG", &path);
+            let created = Settings::new().map(|s| s.store);
+            fs::write(&path, "[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n").unwrap();
+            let read = Settings::new().map(|s| s.store);
+            std::env::remove_var("RT_CONFIG");
+            assert_eq!(created.unwrap(), StoreConfig::Fs { path: None });
+            assert!(path.is_file());
+            assert!(!config_dir(home).join("config.toml").exists());
+            assert_eq!(read.unwrap(), StoreConfig::Remote { url: "http://h:1".into(), token: None });
+        });
+    }
+
+    #[test]
+    fn rt_data_forces_fs_store_at_expanded_path() {
+        with_home("rt-data", |home| {
+            write_config(home, "[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n");
+            std::env::set_var("RT_DATA", "~/srv");
+            let s = Settings::new();
+            std::env::set_var("RT_DATA", "");
+            let empty = Settings::new();
+            std::env::remove_var("RT_DATA");
+            let want = StoreConfig::Fs { path: Some(home.join("srv").to_string_lossy().into_owned()) };
+            assert_eq!(s.unwrap().store, want);
+            assert!(matches!(empty.unwrap().store, StoreConfig::Remote { .. }), "empty RT_DATA is unset");
         });
     }
 

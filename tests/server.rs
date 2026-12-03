@@ -19,7 +19,7 @@ impl Home {
     }
 
     fn rt(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_rt")).args(args).env("HOME", &self.0).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_rt")).args(args).env("HOME", &self.0).env_remove("RT_CONFIG").env_remove("RT_DATA").output().unwrap()
     }
 }
 
@@ -41,7 +41,7 @@ impl Drop for Server {
 
 fn rt_cmd(home: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_rt"));
-    c.args(args).env("HOME", home).stdout(Stdio::null()).stderr(Stdio::piped());
+    c.args(args).env("HOME", home).env_remove("RT_CONFIG").env_remove("RT_DATA").stdout(Stdio::null()).stderr(Stdio::piped());
     c
 }
 

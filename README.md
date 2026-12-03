@@ -48,6 +48,11 @@ kind = "fs"            # JSON files under <path>/data; or "remote", see Server m
 path = "~/timetracking" # optional, default ~/.config/rustytime; ~ and $VARS are expanded
 ```
 
+Environment overrides (empty counts as unset):
+
+- `RT_CONFIG=/path/config.toml` reads (and on first run creates) that file instead.
+- `RT_DATA=/path` forces an `fs` store at that path (frames under `/path/data`), whatever `[store]` says.
+
 `[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `postgres`, `sqlite`, `git`.
 
 ## Usage
@@ -175,6 +180,13 @@ Run `rt server` on one machine and point your other machines at it; all of them 
 ```shell
 rt server                     # binds [server] bind, default 127.0.0.1:7878
 rt server --bind 0.0.0.0:7878
+RT_DATA=/srv/rt RT_CONFIG=/etc/rt/server.toml rt server
+```
+
+To try it on one machine, give the server its own config and data, and set your normal config to `kind = "remote"`, `url = "http://127.0.0.1:7878"`:
+
+```shell
+RT_CONFIG=/tmp/rt-server.toml RT_DATA=/tmp/rt-data rt server
 ```
 
 Server config:
