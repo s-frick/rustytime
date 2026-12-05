@@ -67,7 +67,6 @@ impl PgStore {
     }
 
     /// Like `new`, but bound to `scope` instead of the default scope `""`.
-    #[allow(dead_code)] // no caller in the binary yet
     pub fn scoped(url: &str, scope: &str) -> Result<Self, StoreError> {
         Self::connect_scoped(url.parse().map_err(backend)?, scope)
     }
