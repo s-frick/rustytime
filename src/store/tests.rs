@@ -1,7 +1,8 @@
 //! Contract tests every Store adapter must pass, plus fs-specific and config tests.
 
 use super::{
-    fs::FsStore, memory::MemoryStore, open, remote::RemoteStore, Query, Store, StoreError,
+    fs::FsStore, memory::MemoryStore, open, postgres::PgStore, remote::RemoteStore, Query, Store,
+    StoreError,
 };
 use crate::frame::{Frame, Running};
 use crate::server::spawn;
@@ -282,9 +283,11 @@ contract!(fs, || Box::new(FsStore::new(temp_dir("contract"))));
 contract!(remote, || Box::new(remote_store("secret")));
 contract!(postgres, pg_store, #[ignore = "needs RT_TEST_PG_URL"]);
 
-/// PgStore in a fresh schema of the `RT_TEST_PG_URL` database.
+contract!(postgres_scoped, pg_scoped_store, #[ignore = "needs RT_TEST_PG_URL"]);
+
+/// Connection config for a fresh schema of the `RT_TEST_PG_URL` database.
 // ponytail: test schemas are never dropped; point RT_TEST_PG_URL at a throwaway DB.
-fn pg_store() -> Box<dyn Store> {
+fn pg_cfg() -> ::postgres::Config {
     use ::postgres::{Config, NoTls};
     static N: AtomicUsize = AtomicUsize::new(0);
     let schema = format!(
@@ -303,7 +306,20 @@ fn pg_store() -> Box<dyn Store> {
         ))
         .unwrap();
     cfg.options(&format!("-c search_path={schema}"));
-    Box::new(super::postgres::PgStore::connect(cfg).unwrap())
+    cfg
+}
+
+fn pg_store() -> Box<dyn Store> {
+    Box::new(PgStore::connect(pg_cfg()).unwrap())
+}
+
+/// PgStore of a non-default scope, next to a default scope that already holds data.
+fn pg_scoped_store() -> Box<dyn Store> {
+    let cfg = pg_cfg();
+    let default = PgStore::connect(cfg.clone()).unwrap();
+    default.start(tags(&["a"]), t("2026-11-30 08:00")).unwrap();
+    default.start(tags(&["a"]), t("2026-11-30 09:00")).unwrap();
+    Box::new(PgStore::connect_scoped(cfg, "s").unwrap())
 }
 
 /// Fresh server (own MemoryStore, token "secret") and a client sending `token`.
@@ -315,6 +331,73 @@ fn remote_store(token: &str) -> RemoteStore {
     )
     .unwrap();
     RemoteStore::new(&format!("http://{addr}"), Some(token.into()))
+}
+
+// --- postgres-specific ------------------------------------------------------
+
+mod pg_only {
+    use super::*;
+
+    /// Default scope and scope "s" in the same fresh schema.
+    fn pair() -> (PgStore, PgStore) {
+        let cfg = pg_cfg();
+        (
+            PgStore::connect(cfg.clone()).unwrap(),
+            PgStore::connect_scoped(cfg, "s").unwrap(),
+        )
+    }
+
+    fn all(s: &PgStore) -> Vec<Frame> {
+        s.frames(&Query::default()).unwrap()
+    }
+
+    #[test]
+    #[ignore = "needs RT_TEST_PG_URL"]
+    fn scopes_have_separate_running_frames_and_frames() {
+        let (a, b) = pair();
+        a.start(tags(&["x"]), t("2026-11-30 08:00")).unwrap();
+        assert_eq!(b.running().unwrap(), None);
+        assert_eq!(b.stop(t("2026-11-30 09:00")), Err(StoreError::NotRunning));
+        // Starting in one scope does not close the other scope's running frame.
+        assert_eq!(b.start(tags(&["y"]), t("2026-11-30 08:30")).unwrap(), None);
+        assert_eq!(a.running().unwrap().unwrap().tags, tags(&["x"]));
+        assert_eq!(b.running().unwrap().unwrap().tags, tags(&["y"]));
+
+        let fb = b.stop(t("2026-11-30 09:00")).unwrap();
+        assert_eq!(fb.tags, tags(&["y"]));
+        assert_eq!(a.running().unwrap().unwrap().tags, tags(&["x"]));
+        assert_eq!(all(&a), vec![]);
+        let fa = a.stop(t("2026-11-30 10:00")).unwrap();
+        assert_eq!(all(&a), vec![fa]);
+        assert_eq!(all(&b), vec![fb]);
+    }
+
+    #[test]
+    #[ignore = "needs RT_TEST_PG_URL"]
+    fn update_and_delete_stay_in_scope_even_for_equal_ids() {
+        let (a, b) = pair();
+        for s in [&a, &b] {
+            s.start(tags(&["x"]), t("2026-11-30 08:00")).unwrap();
+            s.stop(t("2026-11-30 09:00")).unwrap();
+        }
+        let f = all(&a).remove(0);
+        assert_eq!(all(&b), vec![f.clone()]);
+
+        assert_eq!(a.delete(&f.id).unwrap(), f);
+        assert_eq!(all(&a), vec![]);
+        assert_eq!(all(&b), vec![f.clone()]);
+        // Gone in this scope: the other scope's frame with that id is out of reach.
+        assert_eq!(a.delete(&f.id), Err(StoreError::NotFound));
+        assert_eq!(
+            a.update(&f.id, f.start, f.end, tags(&["z"])),
+            Err(StoreError::NotFound)
+        );
+        assert_eq!(all(&b), vec![f.clone()]);
+
+        let new = b.update(&f.id, f.start, f.end, tags(&["z"])).unwrap();
+        assert_eq!(all(&b), vec![new]);
+        assert_eq!(all(&a), vec![]);
+    }
 }
 
 // --- remote-specific --------------------------------------------------------

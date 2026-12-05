@@ -1,5 +1,7 @@
-//! Store in PostgreSQL: tables `rt_frames` and `rt_running` (at most one row),
+//! Store in PostgreSQL: tables `rt_frames` and `rt_running` (at most one row per scope),
 //! created on connect. `start`/`stop` run in one transaction each.
+//! Several scopes live side by side in one database (column `scope_id`, `''` is the default
+//! scope); a `PgStore` is bound to one scope and every statement is restricted to it.
 // ponytail: NoTls only; fine for a Postgres on the same host, add postgres-native-tls for remote DBs.
 
 use super::{Query, Store, StoreError};
@@ -10,13 +12,14 @@ use std::sync::Mutex;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS rt_frames (
+    scope_id text NOT NULL DEFAULT '',
     id text NOT NULL,
     start timestamp NOT NULL,
     "end" timestamp NOT NULL,
     tags text[] NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rt_running (
-    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    scope_id text PRIMARY KEY DEFAULT '',
     tags text[] NOT NULL,
     start timestamp NOT NULL
 );
@@ -24,6 +27,7 @@ CREATE TABLE IF NOT EXISTS rt_running (
 
 pub struct PgStore {
     cfg: Config,
+    scope: String,
     client: Mutex<Client>,
 }
 
@@ -46,11 +50,22 @@ impl PgStore {
         Self::connect(url.parse().map_err(backend)?)
     }
 
+    /// Like `new`, but bound to `scope` instead of the default scope `""`.
+    #[allow(dead_code)] // no caller in the binary yet
+    pub fn scoped(url: &str, scope: &str) -> Result<Self, StoreError> {
+        Self::connect_scoped(url.parse().map_err(backend)?, scope)
+    }
+
     pub fn connect(cfg: Config) -> Result<Self, StoreError> {
+        Self::connect_scoped(cfg, "")
+    }
+
+    pub fn connect_scoped(cfg: Config, scope: &str) -> Result<Self, StoreError> {
         let mut client = cfg.connect(NoTls).map_err(backend)?;
         client.batch_execute(SCHEMA).map_err(backend)?;
         Ok(Self {
             cfg,
+            scope: scope.into(),
             client: Mutex::new(client),
         })
     }
@@ -83,10 +98,17 @@ fn run<T>(
     Ok(r)
 }
 
-/// Removes the running frame (if any) and stores it closed at `at`.
-fn close(tx: &mut Transaction, at: NaiveDateTime) -> Result<Option<Frame>, StoreError> {
+/// Removes the running frame of `scope` (if any) and stores it closed at `at`.
+fn close(
+    tx: &mut Transaction,
+    scope: &str,
+    at: NaiveDateTime,
+) -> Result<Option<Frame>, StoreError> {
     let Some(row) = tx
-        .query_opt("DELETE FROM rt_running RETURNING tags, start", &[])
+        .query_opt(
+            "DELETE FROM rt_running WHERE scope_id = $1 RETURNING tags, start",
+            &[&scope],
+        )
         .map_err(backend)?
     else {
         return Ok(None);
@@ -99,8 +121,8 @@ fn close(tx: &mut Transaction, at: NaiveDateTime) -> Result<Option<Frame>, Store
         at,
     )?;
     tx.execute(
-        r#"INSERT INTO rt_frames (id, start, "end", tags) VALUES ($1, $2, $3, $4)"#,
-        &[&f.id, &f.start, &f.end, &f.tags],
+        r#"INSERT INTO rt_frames (scope_id, id, start, "end", tags) VALUES ($1, $2, $3, $4, $5)"#,
+        &[&scope, &f.id, &f.start, &f.end, &f.tags],
     )
     .map_err(backend)?;
     Ok(Some(f))
@@ -110,7 +132,10 @@ impl Store for PgStore {
     fn running(&self) -> Result<Option<Running>, StoreError> {
         self.tx(|tx| {
             Ok(tx
-                .query_opt("SELECT tags, start FROM rt_running", &[])
+                .query_opt(
+                    "SELECT tags, start FROM rt_running WHERE scope_id = $1",
+                    &[&self.scope],
+                )
                 .map_err(backend)?
                 .map(|r| Running {
                     tags: r.get(0),
@@ -122,10 +147,10 @@ impl Store for PgStore {
     fn start(&self, tags: Vec<Tag>, at: NaiveDateTime) -> Result<Option<Frame>, StoreError> {
         let at = micros(at);
         self.tx(|tx| {
-            let closed = close(tx, at)?;
+            let closed = close(tx, &self.scope, at)?;
             tx.execute(
-                "INSERT INTO rt_running (tags, start) VALUES ($1, $2)",
-                &[&tags, &at],
+                "INSERT INTO rt_running (scope_id, tags, start) VALUES ($1, $2, $3)",
+                &[&self.scope, &tags, &at],
             )
             .map_err(backend)?;
             Ok(closed)
@@ -134,7 +159,7 @@ impl Store for PgStore {
 
     fn stop(&self, at: NaiveDateTime) -> Result<Frame, StoreError> {
         let at = micros(at);
-        self.tx(|tx| close(tx, at)?.ok_or(StoreError::NotRunning))
+        self.tx(|tx| close(tx, &self.scope, at)?.ok_or(StoreError::NotRunning))
     }
 
     fn frames(&self, q: &Query) -> Result<Vec<Frame>, StoreError> {
@@ -142,11 +167,12 @@ impl Store for PgStore {
             let rows = tx
                 .query(
                     r#"SELECT id, start, "end", tags FROM rt_frames
-                       WHERE ($1::timestamp IS NULL OR "end" > $1)
+                       WHERE scope_id = $4
+                         AND ($1::timestamp IS NULL OR "end" > $1)
                          AND ($2::timestamp IS NULL OR start < $2)
                          AND tags @> $3
                        ORDER BY start"#,
-                    &[&q.from, &q.to, &q.tags],
+                    &[&q.from, &q.to, &q.tags, &self.scope],
                 )
                 .map_err(backend)?;
             Ok(rows
@@ -179,8 +205,9 @@ impl Store for PgStore {
             let n = tx
                 .execute(
                     r#"UPDATE rt_frames SET id = $2, start = $3, "end" = $4, tags = $5
-                       WHERE ctid = (SELECT ctid FROM rt_frames WHERE id = $1 LIMIT 1)"#,
-                    &[&id, &f.id, &f.start, &f.end, &f.tags],
+                       WHERE ctid = (SELECT ctid FROM rt_frames
+                                     WHERE scope_id = $6 AND id = $1 LIMIT 1)"#,
+                    &[&id, &f.id, &f.start, &f.end, &f.tags, &self.scope],
                 )
                 .map_err(backend)?;
             if n == 0 {
@@ -195,9 +222,10 @@ impl Store for PgStore {
             let row = tx
                 .query_opt(
                     r#"DELETE FROM rt_frames
-                       WHERE ctid = (SELECT ctid FROM rt_frames WHERE id = $1 LIMIT 1)
+                       WHERE ctid = (SELECT ctid FROM rt_frames
+                                     WHERE scope_id = $2 AND id = $1 LIMIT 1)
                        RETURNING id, start, "end", tags"#,
-                    &[&id],
+                    &[&id, &self.scope],
                 )
                 .map_err(backend)?
                 .ok_or(StoreError::NotFound)?;
