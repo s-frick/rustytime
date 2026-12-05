@@ -25,8 +25,17 @@ pub struct Request<'a> {
     pub path: &'a str,
     /// Without `?`.
     pub query: &'a str,
-    pub authorization: Option<&'a str>,
+    /// (name, value), as sent.
+    pub headers: &'a [(&'a str, &'a str)],
     pub body: &'a [u8],
+}
+
+impl<'a> Request<'a> {
+    /// The first header `name`, ignoring case.
+    pub fn header(&self, name: &str) -> Option<&'a str> {
+        let h = self.headers.iter().find(|h| h.0.eq_ignore_ascii_case(name));
+        h.map(|h| h.1)
+    }
 }
 
 #[derive(Deserialize)]
@@ -55,7 +64,7 @@ pub fn handle(store: &dyn Store, token: Option<&str>, req: &Request) -> (u16, Ve
     if let Some(t) = token {
         let want = format!("Bearer {t}");
         if !req
-            .authorization
+            .header("Authorization")
             .is_some_and(|a| ct_eq(a.as_bytes(), want.as_bytes()))
         {
             return error(401, "unauthorized");
@@ -227,12 +236,16 @@ pub fn spawn(
                 Ok(_) => match asset {
                     Some((_, bytes)) => (200, bytes),
                     None => {
-                        let auth = r.headers().iter().find(|h| h.field.equiv("Authorization"));
+                        let headers: Vec<_> = r
+                            .headers()
+                            .iter()
+                            .map(|h| (h.field.as_str().as_str(), h.value.as_str()))
+                            .collect();
                         let req = Request {
                             method: r.method().as_str(),
                             path,
                             query,
-                            authorization: auth.map(|h| h.value.as_str()),
+                            headers: &headers,
                             body: &body,
                         };
                         let store = store.lock().unwrap_or_else(|e| e.into_inner());
@@ -267,16 +280,25 @@ mod tests {
         method: &'a str,
         path: &'a str,
         query: &'a str,
-        auth: Option<&'a str>,
+        headers: &'a [(&'a str, &'a str)],
         body: &'a [u8],
     ) -> Request<'a> {
         Request {
             method,
             path,
             query,
-            authorization: auth,
+            headers,
             body,
         }
+    }
+
+    #[test]
+    fn header_lookup_ignores_case() {
+        let hs = [("Cookie", "a=1"), ("ORIGIN", "http://x")];
+        let r = req("GET", "/", "", &hs, b"");
+        assert_eq!(r.header("cookie"), Some("a=1"));
+        assert_eq!(r.header("Origin"), Some("http://x"));
+        assert_eq!(r.header("Authorization"), None);
     }
 
     /// Authorized request against `s` with token "s".
@@ -284,7 +306,13 @@ mod tests {
         handle(
             s,
             Some("s"),
-            &req(method, path, query, Some("Bearer s"), body.as_bytes()),
+            &req(
+                method,
+                path,
+                query,
+                &[("Authorization", "Bearer s")],
+                body.as_bytes(),
+            ),
         )
     }
 
@@ -292,27 +320,16 @@ mod tests {
     fn missing_or_wrong_token_is_401() {
         let s = MemoryStore::default();
         assert_eq!(
-            handle(&s, Some("s"), &req("GET", "/v1/running", "", None, b"")).0,
+            handle(&s, Some("s"), &req("GET", "/v1/running", "", &[], b"")).0,
             401
         );
-        assert_eq!(
-            handle(
-                &s,
-                Some("s"),
-                &req("GET", "/v1/running", "", Some("Bearer x"), b"")
-            )
-            .0,
-            401
-        );
-        assert_eq!(
-            handle(
-                &s,
-                Some("s"),
-                &req("GET", "/v1/running", "", Some("s"), b"")
-            )
-            .0,
-            401
-        );
+        for wrong in ["Bearer x", "s"] {
+            let hs = [("authorization", wrong)];
+            assert_eq!(
+                handle(&s, Some("s"), &req("GET", "/v1/running", "", &hs, b"")).0,
+                401
+            );
+        }
     }
 
     #[test]
@@ -330,7 +347,7 @@ mod tests {
     fn no_token_configured_accepts_requests_without_header() {
         let s = MemoryStore::default();
         assert_eq!(
-            handle(&s, None, &req("GET", "/v1/running", "", None, b"")).0,
+            handle(&s, None, &req("GET", "/v1/running", "", &[], b"")).0,
             200
         );
     }
