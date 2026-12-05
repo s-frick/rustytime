@@ -337,6 +337,7 @@ fn remote_store(token: &str) -> RemoteStore {
 
 mod pg_only {
     use super::*;
+    use ::postgres::NoTls;
 
     /// Default scope and scope "s" in the same fresh schema.
     fn pair() -> (PgStore, PgStore) {
@@ -397,6 +398,96 @@ mod pg_only {
         let new = b.update(&f.id, f.start, f.end, tags(&["z"])).unwrap();
         assert_eq!(all(&b), vec![new]);
         assert_eq!(all(&a), vec![]);
+    }
+
+    /// The layout before scopes, holding one frame and a running frame.
+    fn old_db() -> ::postgres::Config {
+        let cfg = pg_cfg();
+        cfg.connect(NoTls)
+            .unwrap()
+            .batch_execute(
+                r#"
+CREATE TABLE rt_frames (
+    id text NOT NULL,
+    start timestamp NOT NULL,
+    "end" timestamp NOT NULL,
+    tags text[] NOT NULL
+);
+CREATE TABLE rt_running (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    tags text[] NOT NULL,
+    start timestamp NOT NULL
+);
+INSERT INTO rt_frames VALUES ('abc', '2026-11-30 08:00', '2026-11-30 09:00', '{a}');
+INSERT INTO rt_running (tags, start) VALUES ('{b}', '2026-11-30 10:00');
+"#,
+            )
+            .unwrap();
+        cfg
+    }
+
+    #[test]
+    #[ignore = "needs RT_TEST_PG_URL"]
+    fn old_layout_is_upgraded_into_the_default_scope() {
+        let cfg = old_db();
+        // Twice: the upgrade runs on every connect.
+        for _ in 0..2 {
+            let s = PgStore::connect(cfg.clone()).unwrap();
+            assert_eq!(
+                all(&s),
+                vec![Frame {
+                    id: "abc".into(),
+                    start: t("2026-11-30 08:00"),
+                    end: t("2026-11-30 09:00"),
+                    tags: tags(&["a"]),
+                }]
+            );
+            assert_eq!(
+                s.running().unwrap(),
+                Some(Running {
+                    tags: tags(&["b"]),
+                    start: t("2026-11-30 10:00")
+                })
+            );
+        }
+        let other = PgStore::connect_scoped(cfg.clone(), "s").unwrap();
+        assert_eq!(all(&other), vec![]);
+        assert_eq!(other.running().unwrap(), None);
+        // The one-row limit is gone ...
+        other.start(tags(&["c"]), t("2026-11-30 11:00")).unwrap();
+        assert!(PgStore::connect(cfg).unwrap().running().unwrap().is_some());
+    }
+
+    #[test]
+    #[ignore = "needs RT_TEST_PG_URL"]
+    fn at_most_one_running_row_per_scope() {
+        // ... and one row per scope holds instead, in upgraded and in new databases.
+        for cfg in [old_db(), pg_cfg()] {
+            PgStore::connect_scoped(cfg.clone(), "s")
+                .unwrap()
+                .start(tags(&["c"]), t("2026-11-30 11:00"))
+                .unwrap();
+            let r = cfg.connect(NoTls).unwrap().execute(
+                "INSERT INTO rt_running (scope_id, tags, start) VALUES ('s', '{d}', now())",
+                &[],
+            );
+            assert!(r.is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs RT_TEST_PG_URL"]
+    fn concurrent_connects_upgrade_once() {
+        let cfg = old_db();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let cfg = cfg.clone();
+                std::thread::spawn(move || PgStore::connect(cfg).map(|s| all(&s).len()))
+            })
+            .collect();
+        for th in threads {
+            assert_eq!(th.join().unwrap(), Ok(1));
+        }
     }
 }
 

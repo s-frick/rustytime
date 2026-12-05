@@ -19,10 +19,26 @@ CREATE TABLE IF NOT EXISTS rt_frames (
     tags text[] NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rt_running (
-    scope_id text PRIMARY KEY DEFAULT '',
+    scope_id text NOT NULL DEFAULT '',
     tags text[] NOT NULL,
     start timestamp NOT NULL
 );
+-- Indexes, and the upgrade of tables from before scopes (rows land in the default scope; the
+-- one-row limit of rt_running, column "one", becomes one row per scope). Each index is created
+-- last and marks its table as done, so later connects take no table locks here.
+-- rt_running first: same lock order as `close`.
+DO $$ BEGIN
+    IF to_regclass('rt_running_scope') IS NULL THEN
+        ALTER TABLE rt_running
+            ADD COLUMN IF NOT EXISTS scope_id text NOT NULL DEFAULT '',
+            DROP COLUMN IF EXISTS one;
+        CREATE UNIQUE INDEX IF NOT EXISTS rt_running_scope ON rt_running (scope_id);
+    END IF;
+    IF to_regclass('rt_frames_scope_id') IS NULL THEN
+        ALTER TABLE rt_frames ADD COLUMN IF NOT EXISTS scope_id text NOT NULL DEFAULT '';
+        CREATE INDEX IF NOT EXISTS rt_frames_scope_id ON rt_frames (scope_id, id);
+    END IF;
+END $$;
 "#;
 
 pub struct PgStore {
