@@ -1,4 +1,4 @@
-use std::{fs, io, path::Path};
+use std::{collections::BTreeMap, fs, io, path::Path};
 
 use config::{Config, ConfigError, File};
 use serde::{Deserialize, Serialize};
@@ -64,19 +64,26 @@ impl Default for StoreConfig {
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 pub struct Settings {
+    /// Active profile; `--profile` and `$RT_PROFILE` win. After loading: the effective name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// Never written to new configs; still read from old ones.
     #[serde(skip_serializing)]
     pub rustytime: Rustytime,
+    /// The `default` profile; after loading: the active profile's store.
     pub store: StoreConfig,
     pub server: ServerConfig,
+    /// Named stores (`[profiles.<name>]`); after loading also holds `default`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, StoreConfig>,
 }
 
 impl Settings {
     /// Reads `$RT_CONFIG` (default `~/.config/rustytime/config/config.toml`), creating it if missing.
+    /// The store is the one of `profile`, else `$RT_PROFILE`, else `profile = ".."`, else `[store]`.
     /// `$RT_DATA` forces an `fs` store at that path.
-    pub fn new() -> Result<Self, ConfigError> {
-        let path =
-            expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))?;
+    pub fn new(profile: Option<&str>) -> Result<Self, ConfigError> {
+        let path = config_path()?;
         if !Path::new(&path).exists() {
             create_config(&path)
                 .map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
@@ -87,6 +94,22 @@ impl Settings {
             .build()?
             .try_deserialize()?;
         s.rustytime.home = expand(&s.rustytime.home)?;
+        let name = profile
+            .map(String::from)
+            .or(env("RT_PROFILE"))
+            .or(s.profile.take())
+            .unwrap_or("default".into())
+            .to_lowercase(); // the config crate lowercases keys
+        let default = s.store.clone();
+        s.profiles.entry("default".into()).or_insert(default);
+        s.store = s.profiles.get(&name).cloned().ok_or_else(|| {
+            let known: Vec<_> = s.profiles.keys().map(String::as_str).collect();
+            ConfigError::Message(format!(
+                "unknown profile \"{name}\"; configured: {}",
+                known.join(", ")
+            ))
+        })?;
+        s.profile = Some(name);
         if let Some(p) = env("RT_DATA") {
             s.store = StoreConfig::Fs { path: Some(p) };
         }
@@ -101,6 +124,44 @@ impl Settings {
         }
         Ok(s)
     }
+
+    /// `rt profile use`: makes `name` the active profile by setting the top-level `profile` line.
+    /// Everything else in the file, comments included, stays as it is.
+    pub fn use_profile(&self, name: &str) -> Result<(), ConfigError> {
+        let name = &name.to_lowercase();
+        if !self.profiles.contains_key(name) {
+            return Err(ConfigError::Message(format!("unknown profile \"{name}\"")));
+        }
+        let path = config_path()?;
+        let io = |e: io::Error| ConfigError::Message(format!("{path}: {e}"));
+        let text = set_profile_line(&fs::read_to_string(&path).map_err(io)?, name);
+        fs::write(&path, text).map_err(io)
+    }
+}
+
+fn config_path() -> Result<String, ConfigError> {
+    expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))
+}
+
+/// Replaces the top-level `profile = ..` line (it can only stand before the first table), else
+/// puts one first.
+fn set_profile_line(toml: &str, name: &str) -> String {
+    let line = format!("profile = {}", toml::Value::from(name));
+    let mut lines: Vec<&str> = toml.lines().collect();
+    let top = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with('['))
+        .unwrap_or(lines.len());
+    let is_profile = |l: &&str| {
+        l.trim_start()
+            .strip_prefix("profile")
+            .is_some_and(|r| r.trim_start().starts_with('='))
+    };
+    match lines[..top].iter().position(is_profile) {
+        Some(i) => lines[i] = &line,
+        None => lines.insert(0, &line),
+    }
+    lines.join("\n") + "\n"
 }
 
 /// Expands `~` and env vars.
@@ -141,6 +202,7 @@ mod tests {
         std::env::set_var("HOME", &home);
         std::env::remove_var("RT_CONFIG");
         std::env::remove_var("RT_DATA");
+        std::env::remove_var("RT_PROFILE");
         f(&home);
         match old {
             Some(v) => std::env::set_var("HOME", v),
@@ -164,7 +226,7 @@ mod tests {
     #[test]
     fn creates_default_config_when_missing() {
         with_home("fresh", |home| {
-            let s = Settings::new().unwrap();
+            let s = Settings::new(None).unwrap();
             assert_eq!(s.rustytime.home, default_home(home));
             assert!(home.join(".config/rustytime/config/config.toml").is_file());
         });
@@ -174,7 +236,10 @@ mod tests {
     fn empty_config_falls_back_to_defaults() {
         with_home("empty", |home| {
             write_config(home, "");
-            assert_eq!(Settings::new().unwrap().rustytime.home, default_home(home));
+            assert_eq!(
+                Settings::new(None).unwrap().rustytime.home,
+                default_home(home)
+            );
         });
     }
 
@@ -182,7 +247,7 @@ mod tests {
     fn corrupt_config_is_an_error() {
         with_home("corrupt", |home| {
             write_config(home, "this is = = not toml");
-            assert!(Settings::new().is_err());
+            assert!(Settings::new(None).is_err());
         });
     }
 
@@ -196,7 +261,7 @@ mod tests {
             write_config(home, "[rustytime]\nhome = \"/custom\"\n");
             fs::write(config_dir(home).join("config.toml~"), "garbage = = =").unwrap();
             fs::write(config_dir(home).join(".config.toml.swp"), "garbage = = =").unwrap();
-            assert_eq!(Settings::new().unwrap().rustytime.home, "/custom");
+            assert_eq!(Settings::new(None).unwrap().rustytime.home, "/custom");
         });
     }
 
@@ -205,7 +270,10 @@ mod tests {
         with_home("only-bak", |home| {
             fs::create_dir_all(config_dir(home)).unwrap();
             fs::write(config_dir(home).join("foo.bak"), "garbage = = =").unwrap();
-            assert_eq!(Settings::new().unwrap().rustytime.home, default_home(home));
+            assert_eq!(
+                Settings::new(None).unwrap().rustytime.home,
+                default_home(home)
+            );
             assert!(config_dir(home).join("config.toml").is_file());
         });
     }
@@ -215,13 +283,13 @@ mod tests {
         with_home("expand", |home| {
             write_config(home, "[rustytime]\nhome = \"~/data\"\n");
             assert_eq!(
-                Settings::new().unwrap().rustytime.home,
+                Settings::new(None).unwrap().rustytime.home,
                 home.join("data").to_string_lossy()
             );
 
             std::env::set_var("RUSTYTIME_TEST_DIR", "/from-env");
             write_config(home, "[rustytime]\nhome = \"$RUSTYTIME_TEST_DIR/x\"\n");
-            let s = Settings::new();
+            let s = Settings::new(None);
             std::env::remove_var("RUSTYTIME_TEST_DIR");
             assert_eq!(s.unwrap().rustytime.home, "/from-env/x");
         });
@@ -235,7 +303,7 @@ mod tests {
                 home,
                 "[rustytime]\nhome = \"$RUSTYTIME_TEST_UNDEFINED/x\"\n",
             );
-            assert!(Settings::new().is_err());
+            assert!(Settings::new(None).is_err());
         });
     }
 
@@ -248,14 +316,14 @@ mod tests {
                 "[rustytime]\nhome = \"/b\"\n",
             )
             .unwrap();
-            assert_eq!(Settings::new().unwrap().rustytime.home, "/a");
+            assert_eq!(Settings::new(None).unwrap().rustytime.home, "/a");
         });
     }
 
     #[test]
     fn new_config_has_store_section_not_home() {
         with_home("new-store", |home| {
-            Settings::new().unwrap();
+            Settings::new(None).unwrap();
             let c = fs::read_to_string(config_dir(home).join("config.toml")).unwrap();
             assert!(c.contains("[store]") && c.contains("kind = \"fs\""), "{c}");
             assert!(!c.contains("[rustytime]"), "{c}");
@@ -266,7 +334,7 @@ mod tests {
     fn expands_tilde_in_store_path() {
         with_home("store-tilde", |home| {
             write_config(home, "[store]\nkind = \"fs\"\npath = \"~/tt\"\n");
-            let s = Settings::new().unwrap();
+            let s = Settings::new(None).unwrap();
             assert_eq!(
                 s.store,
                 StoreConfig::Fs {
@@ -284,7 +352,7 @@ mod tests {
                 home,
                 "[server]\ntoken = \"$RUSTYTIME_TEST_TOKEN\"\n[store]\nkind = \"remote\"\nurl = \"http://h:1\"\ntoken = \"$RUSTYTIME_TEST_TOKEN\"\n",
             );
-            let s = Settings::new();
+            let s = Settings::new(None);
             std::env::remove_var("RUSTYTIME_TEST_TOKEN");
             let s = s.unwrap();
             assert_eq!(
@@ -303,9 +371,9 @@ mod tests {
         with_home("rt-config", |home| {
             let path = home.join("elsewhere/rt.toml");
             std::env::set_var("RT_CONFIG", &path);
-            let created = Settings::new().map(|s| s.store);
+            let created = Settings::new(None).map(|s| s.store);
             fs::write(&path, "[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n").unwrap();
-            let read = Settings::new().map(|s| s.store);
+            let read = Settings::new(None).map(|s| s.store);
             std::env::remove_var("RT_CONFIG");
             assert_eq!(created.unwrap(), StoreConfig::Fs { path: None });
             assert!(path.is_file());
@@ -325,9 +393,9 @@ mod tests {
         with_home("rt-data", |home| {
             write_config(home, "[store]\nkind = \"remote\"\nurl = \"http://h:1\"\n");
             std::env::set_var("RT_DATA", "~/srv");
-            let s = Settings::new();
+            let s = Settings::new(None);
             std::env::set_var("RT_DATA", "");
-            let empty = Settings::new();
+            let empty = Settings::new(None);
             std::env::remove_var("RT_DATA");
             let want = StoreConfig::Fs {
                 path: Some(home.join("srv").to_string_lossy().into_owned()),
@@ -340,6 +408,53 @@ mod tests {
         });
     }
 
+    const PROFILES: &str = "# mine\n[store]\nkind = \"fs\"\npath = \"/d\"\n\n[profiles.side]\nkind = \"remote\"\nurl = \"http://h:1\"\n";
+
+    #[test]
+    fn profile_is_picked_by_argument_then_env_then_config() {
+        with_home("profiles", |home| {
+            let side = StoreConfig::Remote {
+                url: "http://h:1".into(),
+                token: None,
+            };
+            let main = StoreConfig::Fs {
+                path: Some("/d".into()),
+            };
+            write_config(home, PROFILES);
+            let s = Settings::new(None).unwrap();
+            assert_eq!(s.store, main);
+            assert_eq!(s.profile.as_deref(), Some("default"));
+            assert_eq!(Settings::new(Some("Side")).unwrap().store, side);
+            assert!(Settings::new(Some("nope")).is_err());
+
+            write_config(home, &format!("profile = \"side\"\n{PROFILES}"));
+            assert_eq!(Settings::new(None).unwrap().store, side);
+            std::env::set_var("RT_PROFILE", "default");
+            let by_env = Settings::new(None);
+            let by_arg = Settings::new(Some("side"));
+            std::env::remove_var("RT_PROFILE");
+            assert_eq!(by_env.unwrap().store, main);
+            assert_eq!(by_arg.unwrap().store, side);
+        });
+    }
+
+    #[test]
+    fn use_profile_rewrites_only_the_profile_line() {
+        with_home("use-profile", |home| {
+            write_config(home, PROFILES);
+            let s = Settings::new(None).unwrap();
+            assert!(s.use_profile("nope").is_err());
+            s.use_profile("side").unwrap();
+            assert_eq!(
+                Settings::new(None).unwrap().profile.as_deref(),
+                Some("side")
+            );
+            s.use_profile("default").unwrap();
+            let c = fs::read_to_string(config_dir(home).join("config.toml")).unwrap();
+            assert_eq!(c, format!("profile = \"default\"\n{PROFILES}"));
+        });
+    }
+
     #[test]
     fn unwritable_home_is_an_error_not_a_panic() {
         with_home("unwritable", |home| {
@@ -347,7 +462,7 @@ mod tests {
             let file = home.join("not-a-dir");
             fs::write(&file, "").unwrap();
             std::env::set_var("HOME", &file);
-            assert!(Settings::new().is_err());
+            assert!(Settings::new(None).is_err());
         });
     }
 }

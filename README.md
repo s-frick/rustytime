@@ -60,12 +60,42 @@ kind = "postgres"
 url = "postgres://rt:$RT_PG_PASSWORD@localhost/rt"   # $VARS are expanded
 ```
 
+### Profiles
+
+To keep several stores apart (say, main job and side job), give each a name under `[profiles.<name>]`; the keys are the same as in `[store]`, which is the profile `default`:
+
+```toml
+profile = "main"       # the active profile; must stand above the first [section]
+
+[store]
+kind = "fs"
+
+[profiles.main]
+kind = "remote"
+url = "https://rt.example.org"
+token = "$RT_TOKEN_MAIN"
+
+[profiles.side]
+kind = "fs"
+path = "~/side-job"
+```
+
+```shell
+rt profile              # list them, * marks the active one
+rt profile use side     # switch for good (sets the `profile` line in the config)
+rt --profile main log   # for one command
+RT_PROFILE=side rt log  # for a shell or, with direnv, a directory
+```
+
+`--profile` wins over `RT_PROFILE`, which wins over the config.
+
 Environment overrides (empty counts as unset):
 
 - `RT_CONFIG=/path/config.toml` reads (and on first run creates) that file instead.
-- `RT_DATA=/path` forces an `fs` store at that path (frames under `/path/data`), whatever `[store]` says.
+- `RT_PROFILE=name` selects that profile, whatever the config says.
+- `RT_DATA=/path` forces an `fs` store at that path (frames under `/path/data`), whatever the profile says.
 
-`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set; rustytime never rewrites your config. Planned adapters: `sqlite`, `git`.
+`[rustytime] home = "..."` from older configs is deprecated but still honored as the `fs` path when `store.path` is not set. Apart from the `profile` line set by `rt profile use`, rustytime never rewrites your config. Planned adapters: `sqlite`, `git`.
 
 ## Usage
 
