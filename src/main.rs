@@ -7,14 +7,14 @@ mod store;
 
 use clap::Parser;
 
-use crate::cli::{Cli, Commands};
+use crate::cli::{Cli, Commands, ProfileCmd};
 use settings::Settings;
 use store::StoreError;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() {
-    let cmd = Cli::parse().cmd;
+    let Cli { cmd, profile } = Cli::parse();
     if let Commands::Log { range, .. } | Commands::Report { range, .. } = &cmd {
         if let (Some(from), Some(to)) = range.bounds() {
             if from > to {
@@ -27,12 +27,15 @@ fn main() {
         println!("RustyTime v{}", VERSION);
         return;
     }
-    let settings = Settings::new().unwrap_or_else(|e| {
+    let settings = Settings::new(profile.as_deref()).unwrap_or_else(|e| {
         eprintln!("ERRO: Failed loading config: {}", e);
         std::process::exit(1);
     });
     if let Commands::Server { bind } = cmd {
         serve(&settings, bind.as_deref().unwrap_or(&settings.server.bind));
+    }
+    if let Commands::Profile { cmd } = cmd {
+        return profiles(&settings, cmd);
     }
     let store = store::open(&settings).unwrap_or_else(|e| {
         eprintln!("ERRO: {}", e);
@@ -68,7 +71,7 @@ fn main() {
             tags,
         } => rtime::edit(store, &id, start, end, tags),
         Commands::Delete { id } => rtime::delete(store, &id),
-        Commands::Server { .. } | Commands::Version => unreachable!(),
+        Commands::Server { .. } | Commands::Profile { .. } | Commands::Version => unreachable!(),
     };
     match res {
         Ok(()) => {}
@@ -80,6 +83,32 @@ fn main() {
             eprintln!("ERRO: {}", e);
             std::process::exit(1);
         }
+    }
+}
+
+/// `rt profile`: lists the profiles (`*` = active), or switches the active one.
+fn profiles(settings: &Settings, cmd: Option<ProfileCmd>) {
+    let Some(ProfileCmd::Use { name }) = cmd else {
+        for (name, store) in &settings.profiles {
+            let mark = if settings.profile.as_ref() == Some(name) {
+                '*'
+            } else {
+                ' '
+            };
+            let what = match store {
+                settings::StoreConfig::Fs { path } => {
+                    format!("fs {}", path.as_deref().unwrap_or_default())
+                }
+                settings::StoreConfig::Remote { url, .. } => format!("remote {url}"),
+                settings::StoreConfig::Postgres { .. } => "postgres".into(),
+            };
+            println!("{mark} {name}\t{}", what.trim());
+        }
+        return;
+    };
+    if let Err(e) = settings.use_profile(&name) {
+        eprintln!("ERRO: {}", e);
+        std::process::exit(1);
     }
 }
 

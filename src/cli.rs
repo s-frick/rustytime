@@ -8,6 +8,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 #[command(name = "rt")] //  rr - rusty times
 #[command(bin_name = "rt")]
 pub struct Cli {
+    /// Use this profile instead of the active one (also: `$RT_PROFILE`).
+    #[arg(long, global = true)]
+    pub profile: Option<String>,
     #[command(subcommand)]
     pub cmd: Commands,
 }
@@ -70,7 +73,18 @@ pub enum Commands {
         #[arg(long)]
         bind: Option<String>,
     },
+    /// List the configured profiles, or switch the active one.
+    Profile {
+        #[command(subcommand)]
+        cmd: Option<ProfileCmd>,
+    },
     Version,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum ProfileCmd {
+    /// Make this profile the active one.
+    Use { name: String },
 }
 
 /// Time range: `--from`/`--to` or exactly one shortcut.
