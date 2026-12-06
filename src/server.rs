@@ -13,10 +13,9 @@
 //! Errors: serialized `StoreError`; 404 NotFound, 409 NotRunning/StopBeforeStart, 500 Corrupt/Backend,
 //! 401 bad token, 404 unknown route, 400 bad body/query.
 
-use crate::cli::By;
+use crate::report::By;
 use crate::store::{Query, Store, StoreError};
 use chrono::NaiveDateTime;
-use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::net::SocketAddr;
@@ -161,7 +160,7 @@ fn api(store: &dyn Store, req: &Request) -> (u16, Vec<u8>) {
                 Ok((by, q)) => reply(
                     store
                         .frames(&q)
-                        .map(|fs| crate::rtime::aggregate(&fs, &q.tags, by, q.from, q.to)),
+                        .map(|fs| crate::report::aggregate(&fs, &q.tags, by, q.from, q.to)),
                 ),
                 Err(e) => error(400, e),
             }
@@ -203,7 +202,7 @@ const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; manifest-src 'se
 fn parse_by(q: &str) -> Result<Option<By>, String> {
     q.split('&')
         .find_map(|p| p.strip_prefix("by="))
-        .map(|v| By::from_str(v, true).map_err(|e| format!("by={v}: {e}")))
+        .map(|v| v.parse::<By>().map_err(|e| format!("by={v}: {e}")))
         .transpose()
 }
 

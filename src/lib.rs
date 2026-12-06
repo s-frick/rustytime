@@ -3,6 +3,7 @@
 
 pub mod cli;
 pub mod frame;
+pub mod report;
 pub mod rtime;
 pub mod server;
 pub mod settings;

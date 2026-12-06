@@ -1,8 +1,10 @@
 use core::fmt;
 use std::error::Error;
 
-use chrono::{Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, ParseError};
+use chrono::{Datelike, Days, Local, NaiveDate, NaiveDateTime, NaiveTime, ParseError};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::report::{period, By};
 
 #[derive(Debug, Parser)]
 #[command(name = "rt")] //  rr - rusty times
@@ -132,33 +134,6 @@ impl Range {
                 )
             }
             None => (self.from, self.to),
-        }
-    }
-}
-
-#[derive(ValueEnum, Debug, Copy, Clone, PartialEq, Eq)]
-pub enum By {
-    Day,
-    Week,
-    Month,
-}
-
-/// Period containing `d`: (key, first day, first day of the next period).
-pub fn period(d: NaiveDate, by: By) -> (String, NaiveDate, NaiveDate) {
-    match by {
-        By::Day => (d.to_string(), d, d + Days::new(1)),
-        By::Week => {
-            let w = d.iso_week();
-            let mon = d - Days::new(d.weekday().num_days_from_monday() as u64);
-            (
-                format!("{}-W{:02}", w.year(), w.week()),
-                mon,
-                mon + Days::new(7),
-            )
-        }
-        By::Month => {
-            let first = d.with_day(1).unwrap();
-            (d.format("%Y-%m").to_string(), first, first + Months::new(1))
         }
     }
 }
