@@ -80,7 +80,7 @@ impl Store for FsStore {
 
     fn frames(&self, q: &Query) -> Result<Vec<Frame>, StoreError> {
         let mut xs = self.all_frames()?;
-        xs.retain(|f| f.matches(q));
+        xs.retain(|f| q.matches(f));
         xs.sort_by_key(|f| f.start);
         Ok(xs)
     }

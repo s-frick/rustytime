@@ -36,7 +36,7 @@ impl Store for MemoryStore {
             .unwrap()
             .0
             .iter()
-            .filter(|f| f.matches(q))
+            .filter(|f| q.matches(f))
             .cloned()
             .collect();
         xs.sort_by_key(|f| f.start);

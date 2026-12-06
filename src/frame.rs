@@ -1,6 +1,5 @@
 //! Frames, the Running frame and Tags (see CONTEXT.md).
 
-use crate::store::{Query, StoreError};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -31,22 +30,22 @@ impl Frame {
     }
 
     /// Closes `running` at `end`; the only place `end < start` is rejected.
-    pub fn close(running: &Running, end: NaiveDateTime) -> Result<Frame, StoreError> {
+    pub fn close(running: &Running, end: NaiveDateTime) -> Result<Frame, StopBeforeStart> {
         if end < running.start {
-            return Err(StoreError::StopBeforeStart {
+            return Err(StopBeforeStart {
                 start: running.start,
                 end,
             });
         }
         Ok(Frame::new(running.start, end, running.tags.clone()))
     }
+}
 
-    /// Overlaps `[q.from, q.to)` (strict) and has all of `q.tags`.
-    pub fn matches(&self, q: &Query) -> bool {
-        q.from.is_none_or(|t| self.end > t)
-            && q.to.is_none_or(|t| self.start < t)
-            && q.tags.iter().all(|t| self.tags.contains(t))
-    }
+/// Closing a running frame at a time before its start.
+#[derive(Debug, PartialEq)]
+pub struct StopBeforeStart {
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
 }
 
 /// The running frame. Field order is the on-disk state format.

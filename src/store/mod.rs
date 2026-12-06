@@ -1,7 +1,7 @@
 //! The Store seam: where Frames and the Running frame live (see CONTEXT.md).
 //! Adapters: `fs` (default), `remote` (client of `rt server`), `postgres`, `memory` (tests). Callers pass all times; a Store never reads the clock.
 
-use crate::frame::{Frame, Running, Tag};
+use crate::frame::{Frame, Running, StopBeforeStart, Tag};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -40,6 +40,15 @@ pub struct Query {
     pub tags: Vec<Tag>,
 }
 
+impl Query {
+    /// `f` overlaps `[from, to)` (strict) and has all of `tags`.
+    pub fn matches(&self, f: &Frame) -> bool {
+        self.from.is_none_or(|t| f.end > t)
+            && self.to.is_none_or(|t| f.start < t)
+            && self.tags.iter().all(|t| f.tags.contains(t))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum StoreError {
     /// `stop` with no running frame.
@@ -74,6 +83,15 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+impl From<StopBeforeStart> for StoreError {
+    fn from(e: StopBeforeStart) -> Self {
+        StoreError::StopBeforeStart {
+            start: e.start,
+            end: e.end,
+        }
+    }
+}
 
 /// Every adapter must pass the contract tests in `tests.rs`.
 pub trait Store: Send + Sync {
