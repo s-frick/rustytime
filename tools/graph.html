@@ -1,0 +1,168 @@
+<!doctype html>
+<!-- Viewer for `make graph`: the Makefile puts cargo-modules' DOT output in place of the marker below. -->
+<meta charset="utf-8">
+<title>rustytime module graph</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 12px monospace; background: #15171a; color: #ddd; }
+  svg { width: 100%; height: 100%; display: block; cursor: grab; user-select: none; }
+  #bar { position: fixed; top: 8px; left: 8px; background: #000b; padding: 6px 10px; border-radius: 6px; }
+  #bar label { margin-right: 12px; }
+  .e { fill: none; }
+  .e.owns { stroke: #777; }
+  .e.uses { stroke: #c9a227; stroke-dasharray: 5 4; }
+  .n { cursor: pointer; }
+  .n rect { stroke: #000; }
+  .n.mod rect { stroke: #fff; stroke-width: 2; }
+  .n.pin rect { stroke-dasharray: 3 2; }
+  .n text { fill: #000; pointer-events: none; text-anchor: middle; dominant-baseline: central; }
+  .dim { opacity: .08; }
+</style>
+<div id="bar">
+  <label><input type="checkbox" id="mods" checked> modules only</label>
+  <label><input type="checkbox" id="uses" checked> uses</label>
+  <label><input type="checkbox" id="owns" checked> owns</label>
+  drag: move and pin · double-click: unpin · wheel: zoom · hover: neighbours
+</div>
+<svg id="svg">
+  <defs>
+    <marker id="arr-owns" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="#777"/></marker>
+    <marker id="arr-uses" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c9a227"/></marker>
+  </defs>
+  <g id="view"><g id="edges"></g><g id="nodes"></g></g>
+</svg>
+<script type="text/plain" id="dot">
+__DOT__
+</script>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs, parent) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return parent.appendChild(e);
+};
+
+// The DOT lines cargo-modules writes: `"id" [label="kind|name", ...` and `"a" -> "b" [label="owns|uses", ...`.
+function parse(dot) {
+  const nodes = new Map(), edges = [];
+  for (const line of dot.split('\n')) {
+    let m;
+    if ((m = line.match(/^\s*"([^"]+)" -> "([^"]+)" \[label="(\w+)"/))) edges.push({ a: m[1], b: m[2], kind: m[3] });
+    else if ((m = line.match(/^\s*"([^"]+)" \[label="([^|"]+)\|([^"]+)"/))) {
+      const isMod = /mod$|^crate$/.test(m[2]);
+      nodes.set(m[1], { id: m[1], kind: m[2], isMod, mod: isMod ? m[1] : m[1].replace(/::[^:]+$/, ''),
+        label: isMod ? m[3] : m[1].replace(/^.*::/, '') });
+    }
+  }
+  return { nodes, edges };
+}
+
+// What to draw: every item, or (collapsed) only modules with their items' edges summed up.
+function build(all, collapse, kinds) {
+  const key = (id) => (collapse ? all.nodes.get(id).mod : id);
+  const edges = new Map();
+  for (const e of all.edges) {
+    const a = key(e.a), b = key(e.b), k = `${a}>${b}>${e.kind}`;
+    if (!kinds[e.kind] || a === b) continue;
+    edges.set(k, { a: all.nodes.get(a), b: all.nodes.get(b), kind: e.kind, n: (edges.get(k)?.n ?? 0) + 1 });
+  }
+  return { nodes: [...all.nodes.values()].filter((n) => !collapse || n.isMod), edges: [...edges.values()] };
+}
+
+{
+  const all = parse($("dot").textContent);
+  if (!all.nodes.size) $("bar").textContent = "no nodes parsed: did the DOT format of cargo-modules change?";
+  const mods = [...new Set([...all.nodes.values()].map((n) => n.mod))];
+  let i = 0;
+  for (const n of all.nodes.values()) { // start each module's items in their own corner
+    const t = (mods.indexOf(n.mod) / mods.length) * 2 * Math.PI;
+    n.x = 600 + 300 * Math.cos(t) + (i++ % 7) * 9;
+    n.y = 400 + 300 * Math.sin(t) + (i % 5) * 9;
+    n.w = n.label.length * 7.3 + 14;
+    n.hue = (mods.indexOf(n.mod) * 360) / mods.length;
+  }
+
+  let G, alpha = 1, running = false, view = { x: 0, y: 0, s: 1 };
+
+  function render() {
+    G = build(all, $('mods').checked, { uses: $('uses').checked, owns: $('owns').checked });
+    $('edges').replaceChildren(); $('nodes').replaceChildren();
+    for (const e of G.edges) {
+      e.el = el("path", { class: `e ${e.kind}`, 'stroke-width': Math.min(1 + (e.n - 1) * 0.7, 5), 'marker-end': `url(#arr-${e.kind})` }, $('edges'));
+      el('title', {}, e.el).textContent = `${e.a.id} ${e.kind} ${e.b.id}` + (e.n > 1 ? ` (${e.n}x)` : '');
+    }
+    for (const n of G.nodes) {
+      n.el = el('g', { class: 'n' + (n.isMod ? ' mod' : '') + (n.pin ? ' pin' : '') }, $('nodes'));
+      el('rect', { x: -n.w / 2, y: -11, width: n.w, height: 22, rx: 4, fill: `hsl(${n.hue} 55% ${n.isMod ? 70 : 55}%)` }, n.el);
+      el('text', {}, n.el).textContent = n.label;
+      el('title', {}, n.el).textContent = `${n.kind} ${n.id}`;
+      n.el.onpointerdown = (ev) => drag(ev, n);
+      n.el.ondblclick = () => { n.pin = false; n.el.classList.remove('pin'); kick(); };
+      n.el.onmouseenter = () => focus(n);
+      n.el.onmouseleave = () => focus(null);
+    }
+    kick();
+  }
+
+  function focus(n) {
+    const near = new Set(n ? [n] : []);
+    for (const e of G.edges) if (e.a === n || e.b === n) near.add(e.a).add(e.b);
+    for (const m of G.nodes) m.el.classList.toggle('dim', !!n && !near.has(m));
+    for (const e of G.edges) e.el.classList.toggle('dim', !!n && e.a !== n && e.b !== n);
+  }
+
+  function kick() { alpha = Math.max(alpha, 0.5); if (!running) { running = true; requestAnimationFrame(tick); } }
+
+  // ponytail: O(n^2) repulsion, fine for a crate's worth of nodes; a quadtree if this ever shows thousands.
+  function tick() {
+    const { nodes, edges } = G;
+    for (const n of nodes) { n.fx = (600 - n.x) * 0.01; n.fy = (400 - n.y) * 0.01; }
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i], b = nodes[j], dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) + 1, f = 14000 / (d * d);
+      a.fx += (dx / d) * f; a.fy += (dy / d) * f; b.fx -= (dx / d) * f; b.fy -= (dy / d) * f;
+    }
+    for (const e of edges) {
+      const owns = e.kind === 'owns', dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.hypot(dx, dy) + 1;
+      const f = (d - (owns ? 90 : 220)) * (owns ? 0.06 : 0.01);
+      e.a.fx += (dx / d) * f; e.a.fy += (dy / d) * f; e.b.fx -= (dx / d) * f; e.b.fy -= (dy / d) * f;
+    }
+    const cap = (v) => Math.max(-25, Math.min(25, v)) * alpha;
+    for (const n of nodes) if (!n.pin) { n.x += cap(n.fx); n.y += cap(n.fy); }
+    draw();
+    alpha *= 0.985;
+    if (alpha > 0.03) requestAnimationFrame(tick); else running = false;
+  }
+
+  function draw() {
+    for (const n of G.nodes) n.el.setAttribute('transform', `translate(${n.x},${n.y})`);
+    for (const e of G.edges) {
+      // stop at the target's box so the arrowhead stays visible; bow sideways so a->b and b->a lie apart
+      const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y;
+      const t = 1 - Math.min(1, (e.b.w / 2 + 2) / (Math.abs(dx) || 1e-9), 13 / (Math.abs(dy) || 1e-9));
+      e.el.setAttribute("d", `M${e.a.x} ${e.a.y}Q${e.a.x + dx / 2 - dy * 0.12} ${e.a.y + dy / 2 + dx * 0.12} ${e.a.x + dx * t} ${e.a.y + dy * t}`);
+    }
+    $('view').setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.s})`);
+  }
+
+  function drag(ev, n) { // n: a node, or null to pan the whole view
+    ev.stopPropagation();
+    const svg = $('svg');
+    svg.setPointerCapture(ev.pointerId);
+    if (n) { n.pin = true; n.el.classList.add('pin'); }
+    svg.onpointermove = (m) => {
+      if (n) { n.x += m.movementX / view.s; n.y += m.movementY / view.s; kick(); }
+      else { view.x += m.movementX; view.y += m.movementY; draw(); }
+    };
+    svg.onpointerup = () => { svg.onpointermove = svg.onpointerup = null; };
+  }
+
+  $('svg').onpointerdown = (ev) => drag(ev, null);
+  $('svg').onwheel = (ev) => {
+    ev.preventDefault();
+    const k = ev.deltaY < 0 ? 1.15 : 1 / 1.15; // zoom around the pointer
+    view.x = ev.clientX - (ev.clientX - view.x) * k; view.y = ev.clientY - (ev.clientY - view.y) * k; view.s *= k;
+    draw();
+  };
+  for (const id of ['mods', 'uses', 'owns']) $(id).onchange = render;
+  render();
+}
+</script>

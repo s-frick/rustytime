@@ -85,7 +85,8 @@
         let pkgs = nixpkgs.legacyPackages.${system}; in {
           default = pkgs.mkShell {
             inputsFrom = [ self.packages.${system}.default ];
-            packages = with pkgs; [ clippy rustfmt rust-analyzer ];
+            # cargo-modules: `make graph`
+            packages = with pkgs; [ clippy rustfmt rust-analyzer cargo-modules ];
           };
         });
     };
