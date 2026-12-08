@@ -1,8 +1,8 @@
 //! `rt server`: the configured Store over HTTP/JSON, single user.
-//! `handle` is the HTTP-agnostic core; `spawn_gate` wires it to tiny_http.
+//! `handle` is the HTTP-agnostic core; `spawn` wires it to tiny_http.
 //! A [`Gate`] decides which Store a request works on; `spawn` serves with the built-in one,
-//! [`SharedToken`], and an embedder passes its own to `spawn_gate`.
-//! Per request: body cap, the gate's own routes, the assets, then `/v1` on the gate's Store.
+//! [`SharedToken`], and an embedder calls `handle` with its own from its own HTTP server.
+//! Per request: body cap, the assets, then `/v1` on the gate's Store.
 //!
 //! All routes under `/v1`, with [`SharedToken`] `Authorization: Bearer <token>`:
 //! `GET running` → `Running|null`, `POST start {tags,at}` → `Frame|null`,
@@ -63,7 +63,7 @@ const FRAME: &str = "/v1/frames/";
 
 pub struct Response {
     pub status: u16,
-    /// (name, value). `spawn_gate` adds `Content-Type: application/json` and the page's
+    /// (name, value). `spawn` adds `Content-Type: application/json` and the page's
     /// `Content-Security-Policy` unless a header of that name is here.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -71,11 +71,6 @@ pub struct Response {
 
 /// Decides which Store a request works on.
 pub trait Gate {
-    /// Routes of its own, tried before everything built in; `None` = not mine.
-    fn route(&self, _req: &Request) -> Option<Response> {
-        None
-    }
-
     /// Runs `f` on the Store this request may use, or answers with the refusal.
     fn with_store(&self, req: &Request, f: &mut dyn FnMut(&dyn Store) -> Response) -> Response;
 }
@@ -113,11 +108,8 @@ impl Gate for SharedToken {
     }
 }
 
-/// The HTTP-agnostic core: the gate's own routes, then the assets, then `/v1` on the gate's Store.
+/// The HTTP-agnostic core: the assets, then `/v1` on the gate's Store.
 pub fn handle(gate: &dyn Gate, req: &Request) -> Response {
-    if let Some(r) = gate.route(req) {
-        return r;
-    }
     if let Some((ctype, body)) = (req.method == "GET").then(|| asset(req.path)).flatten() {
         let headers = vec![("Content-Type".into(), ctype.into())];
         return Response {
@@ -281,7 +273,8 @@ pub fn check_bind(bind: &str, token: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// [`spawn_gate`] with the built-in [`SharedToken`] gate, after [`check_bind`].
+/// Serves `store` with the built-in [`SharedToken`] gate, after [`check_bind`]: binds, serves on
+/// a background thread, returns the actual address.
 pub fn spawn(
     store: Box<dyn Store>,
     bind: &str,
@@ -291,8 +284,7 @@ pub fn spawn(
     spawn_gate(SharedToken::new(store, token), bind)
 }
 
-/// Binds, serves on a background thread, returns the actual address.
-pub fn spawn_gate(gate: impl Gate + Send + 'static, bind: &str) -> Result<SocketAddr, String> {
+fn spawn_gate(gate: impl Gate + Send + 'static, bind: &str) -> Result<SocketAddr, String> {
     let server = tiny_http::Server::http(bind).map_err(|e| format!("bind {bind}: {e}"))?;
     let addr = server.server_addr().to_ip().ok_or("not an IP address")?;
     std::thread::spawn(move || {
@@ -419,42 +411,6 @@ mod tests {
         assert_eq!(r.headers, [ctype]);
     }
 
-    /// Answers two paths itself and declines the rest; its Store is open.
-    struct Own(MemoryStore);
-
-    impl Gate for Own {
-        fn route(&self, req: &Request) -> Option<Response> {
-            matches!(req.path, "/" | "/v1/running").then(|| Response {
-                status: 202,
-                headers: vec![
-                    ("Content-Type".into(), "text/plain".into()),
-                    ("X-Own".into(), "yes".into()),
-                ],
-                body: b"own".to_vec(),
-            })
-        }
-
-        fn with_store(&self, _: &Request, f: &mut dyn FnMut(&dyn Store) -> Response) -> Response {
-            f(&self.0)
-        }
-    }
-
-    #[test]
-    fn a_gates_own_routes_win_and_the_rest_falls_through() {
-        let g = Own(MemoryStore::default());
-        // Over an asset and over a built-in route.
-        for path in ["/", "/v1/running"] {
-            let r = handle(&g, &req("GET", path, "", &[], b""));
-            assert_eq!((r.status, r.body), (202, b"own".to_vec()), "{path}");
-            assert_eq!(r.headers[1], ("X-Own".to_string(), "yes".to_string()));
-        }
-        let r = handle(&g, &req("GET", "/icon-192.png", "", &[], b""));
-        assert_eq!(r.body, asset("/icon-192.png").unwrap().1);
-        let r = handle(&g, &req("GET", "/v1/frames", "", &[], b""));
-        assert_eq!((r.status, r.body), (200, b"[]".to_vec()));
-        assert_eq!(handle(&g, &req("GET", "/nope", "", &[], b"")).status, 404);
-    }
-
     /// Picks the Store by the `X-Store` header; refuses without one.
     #[derive(Default)]
     struct Pick {
@@ -510,20 +466,27 @@ mod tests {
 
     #[test]
     fn headers_reach_the_wire() {
-        let addr = spawn_gate(Own(MemoryStore::default()), "127.0.0.1:0").unwrap();
-        let own = ureq::get(format!("http://{addr}/v1/running"))
-            .call()
-            .unwrap();
-        assert_eq!(own.status(), 202);
-        assert_eq!(own.headers()["x-own"], "yes");
-        // Its content type replaces the default; the rest of the defaults stay.
-        assert_eq!(own.headers()["content-type"], "text/plain");
-        assert_eq!(own.headers()["content-security-policy"], PAGE_CSP);
-        let api = ureq::get(format!("http://{addr}/v1/frames"))
-            .call()
-            .unwrap();
+        let addr = spawn_gate(Pick::default(), "127.0.0.1:0").unwrap();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let get = |path: &str, store: &str| {
+            let url = format!("http://{addr}{path}");
+            agent.get(url).header("X-Store", store).call().unwrap()
+        };
+        // A gate's headers go out next to the defaults.
+        let no = get("/v1/frames", "");
+        assert_eq!(no.status(), 403);
+        assert_eq!(no.headers()["x-why"], "no store");
+        assert_eq!(no.headers()["content-type"], "application/json");
+        assert_eq!(no.headers()["content-security-policy"], PAGE_CSP);
+        // A content type in the answer replaces the default.
+        let page = get("/", "");
+        assert_eq!(page.headers()["content-type"], asset("/").unwrap().0);
+        assert_eq!(page.headers()["content-security-policy"], PAGE_CSP);
+        let api = get("/v1/frames", "a");
         assert_eq!(api.headers()["content-type"], "application/json");
-        assert_eq!(api.headers()["content-security-policy"], PAGE_CSP);
     }
 
     #[test]
