@@ -77,3 +77,40 @@ fn edit_and_delete_address_a_frame_by_id_prefix() {
     assert!(rt(&["log"]).1.contains("No frames tracked."));
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn a_remote_url_is_shown_without_its_credentials() {
+    let dir = std::env::temp_dir().join(format!("rustytime-it-{}-creds", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        "[store]\nkind = \"remote\"\nurl = \"http://me:s3cr3t@127.0.0.1:1/rt\"\n\n[profiles.pg]\nkind = \"postgres\"\nurl = \"postgres://me:s3cr3t@127.0.0.1:1/rt\"\n",
+    )
+    .unwrap();
+    let rt = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_rt"))
+            .args(args)
+            .env("RT_CONFIG", &config)
+            .env_remove("RT_DATA")
+            .env_remove("RT_PROFILE")
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap()
+    };
+    let (list, unreachable, pg) = (
+        rt(&["profile"]),
+        rt(&["status"]),
+        rt(&["--profile", "pg", "status"]),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(list.contains("remote http://***@127.0.0.1:1/rt"), "{list}");
+    assert!(
+        unreachable.contains("http://***@127.0.0.1:1/rt"),
+        "{unreachable}"
+    );
+    for out in [list, unreachable, pg] {
+        assert!(!out.contains("s3cr3t"), "{out}");
+    }
+}

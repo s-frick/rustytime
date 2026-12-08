@@ -230,11 +230,28 @@ fn set_profile_line(toml: &str, name: &str) -> String {
     lines.join("\n") + "\n"
 }
 
-/// Expands `~` and env vars.
+/// `url` for showing: `user:password@` (or a token in its place) before the host becomes `***@`.
+pub(crate) fn sans_credentials(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.into();
+    };
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    match authority.rsplit_once('@') {
+        Some((_, host)) => format!("{scheme}://***@{host}{path}"),
+        None => url.into(),
+    }
+}
+
+/// Expands `~` and env vars. An error names the variable, never its value.
 fn expand(s: &str) -> Result<String, ConfigError> {
-    shellexpand::full(s)
-        .map(|x| x.to_string())
-        .map_err(|e| ConfigError::Message(e.to_string()))
+    shellexpand::full(s).map(|x| x.to_string()).map_err(|e| {
+        ConfigError::Message(match e.cause {
+            std::env::VarError::NotUnicode(_) => {
+                format!("environment variable {} is not valid unicode", e.var_name)
+            }
+            _ => e.to_string(),
+        })
+    })
 }
 
 /// Set and non-empty.
@@ -642,6 +659,24 @@ mod tests {
                 "profile = \"nope\"\n[server]\ntoken = \"s3cr3t-hunter2\"\n",
             );
             assert!(e.contains("unknown profile \"nope\""), "{e}");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_variable_that_is_not_unicode_is_named_without_its_value() {
+        use std::os::unix::ffi::OsStrExt;
+        with_home("not-unicode", |home| {
+            let value = std::ffi::OsStr::from_bytes(b"s3cr3t-hunter2\xff");
+            std::env::set_var("RUSTYTIME_TEST_BYTES", value);
+            write_config(home, "[server]\ntoken = \"$RUSTYTIME_TEST_BYTES\"\n");
+            let e = Settings::new(None).map(|_| ());
+            std::env::remove_var("RUSTYTIME_TEST_BYTES");
+            let e = e.unwrap_err().to_string();
+            assert!(
+                e.contains("RUSTYTIME_TEST_BYTES") && !e.contains(SECRET),
+                "{e}"
+            );
         });
     }
 }

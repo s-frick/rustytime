@@ -116,7 +116,9 @@ fn profiles(settings: &Settings, cmd: Option<ProfileCmd>) {
                 settings::StoreConfig::Fs { path } => {
                     format!("fs {}", path.as_deref().unwrap_or_default())
                 }
-                settings::StoreConfig::Remote { url, .. } => format!("remote {url}"),
+                settings::StoreConfig::Remote { url, .. } => {
+                    format!("remote {}", settings::sans_credentials(url))
+                }
                 settings::StoreConfig::Postgres { .. } => "postgres".into(),
             };
             println!("{mark} {name}\t{}", what.trim());

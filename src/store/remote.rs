@@ -62,8 +62,10 @@ impl RemoteStore {
         &self,
         r: Result<Response<Body>, ureq::Error>,
     ) -> Result<T, StoreError> {
-        let backend =
-            |e: &dyn std::fmt::Display| StoreError::Backend(format!("remote {}: {e}", self.url));
+        let backend = |e: &dyn std::fmt::Display| {
+            let url = crate::settings::sans_credentials(&self.url);
+            StoreError::Backend(format!("remote {url}: {e}"))
+        };
         let mut r = r.map_err(|e| backend(&e))?;
         let status = r.status();
         if status.is_success() {
