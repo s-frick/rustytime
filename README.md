@@ -42,6 +42,8 @@ A constantly changing list of things that work or should work in future.
 cargo install rustytime
 ```
 
+The crate can also be used as a library; its API is not stable yet.
+
 ## Configuration
 
 The config lives in `~/.config/rustytime/config/config.toml` and is created on first run. The `[store]` section selects where frames are stored:
@@ -59,6 +61,8 @@ To store frames in PostgreSQL (e.g. on the server), use a `postgres` store. Tabl
 kind = "postgres"
 url = "postgres://rt:$RT_PG_PASSWORD@localhost/rt"   # $VARS are expanded
 ```
+
+From v0.8.0 on, the first connect to an existing database upgrades its tables: `rt_frames` and `rt_running` gain a column `scope_id` (a scope is a separate body of data in the same database; `rt` uses the default scope `''`, where existing rows stay and keep working unchanged), and `rt_running` trades its column `one` for a unique index on `scope_id`. Going back to an older version does not undo this. An older `rt` keeps working on such a database as long as it holds only the default scope.
 
 ### Profiles
 
