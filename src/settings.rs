@@ -138,7 +138,8 @@ impl Settings {
     }
 }
 
-fn config_path() -> Result<String, ConfigError> {
+/// The path of the config file that [`Settings::new`] reads: `$RT_CONFIG`, else the default.
+pub fn config_path() -> Result<String, ConfigError> {
     expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))
 }
 

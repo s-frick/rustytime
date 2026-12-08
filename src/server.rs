@@ -97,7 +97,7 @@ impl Gate for SharedToken {
                 .header("Authorization")
                 .is_some_and(|a| ct_eq(a.as_bytes(), want.as_bytes()))
             {
-                return json(error(401, "unauthorized"));
+                return refusal(401, "unauthorized");
             }
         }
         f(self
@@ -187,8 +187,8 @@ pub fn asset(path: &str) -> Option<(&'static str, Vec<u8>)> {
     })
 }
 
-/// The page may only talk to this server: no third-party scripts, styles or requests.
-const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; manifest-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+/// The page's `Content-Security-Policy`: it may only talk to this server, no third-party scripts.
+pub const PAGE_CSP: &str = "default-src 'none'; connect-src 'self'; manifest-src 'self'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 /// `by=day|week|month` of a report query; absent means one total period.
 fn parse_by(q: &str) -> Result<Option<By>, String> {
@@ -210,6 +210,11 @@ fn reply<T: Serialize>(r: Result<T, StoreError>) -> (u16, Vec<u8>) {
             (code, serde_json::to_vec(&e).unwrap())
         }
     }
+}
+
+/// The answer to a request that is refused before it reaches a Store: `{"error": msg}`.
+pub fn refusal(status: u16, msg: impl std::fmt::Display) -> Response {
+    json(error(status, msg))
 }
 
 /// Non-Store errors: `{"error": msg}`.

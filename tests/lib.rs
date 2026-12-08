@@ -19,6 +19,18 @@ fn an_embedder_supplies_its_own_server() {
         },
     );
 
+    // What an embedder with its own HTTP server needs besides `server::handle`.
+    assert_eq!(
+        rustytime::settings::config_path().unwrap(),
+        config.to_string_lossy()
+    );
+    assert!(rustytime::server::PAGE_CSP.starts_with("default-src 'none'"));
+    let no = rustytime::server::refusal(403, "no");
+    assert_eq!(
+        (no.status, &*no.body, no.headers.len()),
+        (403, &br#"{"error":"no"}"#[..], 0)
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
         served,
