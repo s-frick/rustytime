@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
-use config::{Config, ConfigError, File};
+use config::{Config, ConfigError, File, FileFormat};
 use serde::{Deserialize, Serialize};
 
 /// Deprecated: only used as the fs store path when `store.path` is unset.
@@ -89,10 +89,9 @@ impl Settings {
                 .map_err(|e| ConfigError::Message(format!("creating {path}: {e}")))?;
         }
 
-        let mut s: Self = Config::builder()
-            .add_source(File::from(Path::new(&path)))
-            .build()?
-            .try_deserialize()?;
+        let text =
+            fs::read_to_string(&path).map_err(|e| ConfigError::Message(format!("{path}: {e}")))?;
+        let mut s = parse(&path, &text)?;
         s.rustytime.home = expand(&s.rustytime.home)?;
         let name = profile
             .map(String::from)
@@ -141,6 +140,73 @@ impl Settings {
 
 fn config_path() -> Result<String, ConfigError> {
     expand(&env("RT_CONFIG").unwrap_or("~/.config/rustytime/config/config.toml".into()))
+}
+
+/// The settings in the config file's `text`. An error gives the path, the position and the
+/// reason, but never quotes the file: a line may hold a secret.
+fn parse(path: &str, text: &str) -> Result<Settings, ConfigError> {
+    let fail = |at: Option<std::ops::Range<usize>>, why: String| {
+        let at = at.map(|at| position(text, at.start)).unwrap_or_default();
+        ConfigError::Message(format!("{path}: {at}{why}"))
+    };
+    if let Err(e) = text.parse::<toml::Table>() {
+        return Err(fail(e.span(), e.message().replace('\n', ", ")));
+    }
+    Config::builder()
+        .add_source(File::from_str(text, FileFormat::Toml))
+        .build()
+        .and_then(Config::try_deserialize)
+        // The config crate knows no positions; toml's own reading of the same text does.
+        .map_err(|e| {
+            let at = toml::from_str::<Settings>(text)
+                .err()
+                .and_then(|e| e.span());
+            fail(at, reason(&e.to_string()))
+        })
+}
+
+/// `line L, column C: ` of the byte offset `at` in `text`; the end of the text is the end of its
+/// last line.
+fn position(text: &str, at: usize) -> String {
+    let before = text.get(..at).unwrap_or(text);
+    let before = if at < text.len() {
+        before
+    } else {
+        text.trim_end()
+    };
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("line {line}, column {column}: ")
+}
+
+/// A deserialisation error's message without the offending value: only what is known to be
+/// fixed text or a key survives.
+fn reason(msg: &str) -> String {
+    // serde: "<what> <the value>, expected <fixed text>", the config crate adds " for key `<key>`".
+    const WHAT: [&str; 10] = [
+        "invalid type: boolean",
+        "invalid type: integer",
+        "invalid type: floating point",
+        "invalid type: string",
+        "invalid type: sequence",
+        "invalid type: map",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+        "unknown variant",
+    ];
+    let what = WHAT.into_iter().find(|w| msg.starts_with(w));
+    match (what, msg.rsplit_once(", expected ")) {
+        (Some(what), Some((_, expected))) => format!("{what}, expected {expected}"),
+        _ if msg.starts_with("missing field `") => msg.into(),
+        _ => "invalid value".into(),
+    }
 }
 
 /// Replaces the top-level `profile = ..` line (it can only stand before the first table), else
@@ -463,6 +529,119 @@ mod tests {
             fs::write(&file, "").unwrap();
             std::env::set_var("HOME", &file);
             assert!(Settings::new(None).is_err());
+        });
+    }
+
+    const SECRET: &str = "s3cr3t-hunter2";
+
+    /// The error of loading `config`, which must never quote [`SECRET`].
+    fn load_error(home: &Path, config: &str) -> String {
+        write_config(home, config);
+        let e = Settings::new(None).expect_err(config).to_string();
+        assert!(!e.contains(SECRET), "{config:?} leaks: {e}");
+        e
+    }
+
+    /// [`load_error`] of a file that does not parse: starts with the file's path.
+    fn parse_error(home: &Path, config: &str) -> String {
+        let e = load_error(home, config);
+        let path = config_dir(home).join("config.toml");
+        assert!(e.starts_with(&*path.to_string_lossy()), "{config:?}: {e}");
+        e
+    }
+
+    #[test]
+    fn syntax_errors_give_the_position_but_do_not_quote_the_line() {
+        with_home("syntax-leak", |home| {
+            for (config, at) in [
+                ("[server]\ntoken = \"s3cr3t-hunter2\n", "line 2, column 24"),
+                ("[server]\ntoken = s3cr3t-hunter2\n", "line 2, column 9"),
+                (
+                    "[server]\ntoken = \"s3cr3t-hunter2\" bind = 1\n",
+                    "line 2, column 26",
+                ),
+                (
+                    "[server]\ntoken = \"s3cr3t-hunter2\\q\"\n",
+                    "line 2, column 26",
+                ),
+                (
+                    "[server]\ntoken = \"\"\"s3cr3t-hunter2\n",
+                    "line 2, column 26",
+                ),
+                // A neighbouring line.
+                (
+                    "[server]\ntoken = \"s3cr3t-hunter2\"\nbind = = 1\n",
+                    "line 3, column 8",
+                ),
+                (
+                    "[server]\ntoken = \"s3cr3t-hunter2\"\ntoken = \"x\"\n",
+                    "line 3, column 1",
+                ),
+            ] {
+                let e = parse_error(home, config);
+                assert!(e.contains(at), "{config:?}: {e}");
+            }
+            let e = parse_error(home, "[server]\ntoken = \"s3cr3t-hunter2\n");
+            assert!(
+                e.ends_with("line 2, column 24: invalid basic string"),
+                "{e}"
+            );
+        });
+    }
+
+    #[test]
+    fn type_errors_do_not_quote_the_value() {
+        with_home("type-leak", |home| {
+            for (config, why) in [
+                (
+                    "server = \"s3cr3t-hunter2\"\n",
+                    "invalid type: string, expected struct ServerConfig",
+                ),
+                (
+                    "profiles = \"s3cr3t-hunter2\"\n",
+                    "invalid type: string, expected a map",
+                ),
+                (
+                    "[profiles]\nx = \"s3cr3t-hunter2\"\n",
+                    "invalid type: string, expected",
+                ),
+                (
+                    "[store]\nkind = \"s3cr3t-hunter2\"\n",
+                    "unknown variant, expected one of `fs`, `remote`, `postgres`",
+                ),
+                (
+                    "[profiles.x]\nkind = \"nope\"\nurl = \"postgres://u:s3cr3t-hunter2@h/db\"\n",
+                    "unknown variant, expected one of `fs`, `remote`, `postgres`",
+                ),
+                (
+                    "[store]\nkind = \"remote\"\ntoken = \"s3cr3t-hunter2\"\n",
+                    "missing field `url`",
+                ),
+                (
+                    "[server]\nbind = [7]\ntoken = \"s3cr3t-hunter2\"\n",
+                    "invalid type: sequence, expected a string for key `server.bind`",
+                ),
+            ] {
+                let e = parse_error(home, config);
+                assert!(e.contains(why), "{config:?}: {e}");
+            }
+        });
+    }
+
+    #[test]
+    fn undefined_variable_and_unknown_profile_are_named_without_the_value() {
+        with_home("named-leak", |home| {
+            std::env::remove_var("RUSTYTIME_TEST_UNDEFINED");
+            let e = load_error(
+                home,
+                "[server]\ntoken = \"s3cr3t-hunter2$RUSTYTIME_TEST_UNDEFINED\"\n",
+            );
+            assert!(e.contains("RUSTYTIME_TEST_UNDEFINED"), "{e}");
+            let e = load_error(
+                home,
+                "profile = \"nope\"\n[server]\ntoken = \"s3cr3t-hunter2\"\n",
+            );
+            assert!(e.contains("unknown profile \"nope\""), "{e}");
         });
     }
 }
